@@ -37,7 +37,8 @@ export async function player(browser, nick, { net = 'local', hash = '', size = {
   }, [nick, quality]);
   p.errors = [];
   p.on('pageerror', (e) => p.errors.push(String(e)));
-  p.on('console', (m) => { if (m.type() === 'error' && !/ERR_|WebSocket|favicon/.test(m.text())) p.errors.push(m.text()); });
+  // A captura de áudio da janelinha pergunta por câmera e microfone, que o site bloqueia de propósito.
+  p.on('console', (m) => { if (m.type() === 'error' && !/ERR_|WebSocket|favicon|Permissions policy violation: (camera|microphone)/.test(m.text())) p.errors.push(m.text()); });
   await p.goto(`${URL0}?net=${net}${hash}`);
   await p.waitForSelector('.home, .lobby, .score');
   if (hash) await p.click('text=Entrar na mesa');
