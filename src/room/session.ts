@@ -7,6 +7,7 @@ import { Mesh, type Msg, type Peer } from '../net/mesh';
 import { startTicker } from '../net/ticker';
 import type { Option, ShotInput, Side } from '../rules';
 import { BotDriver } from '../ai/driver';
+import { BotTalk } from '../ai/talk';
 import { isPhoto, profile } from './profile';
 import { member, newer, newRoom, presence, reduce, sideOf, successors, tick, type Intent, type RoomState } from './state';
 
@@ -386,6 +387,7 @@ export class Session {
         return tick(d, this.now(), Math.random) || a;
       });
       this.bot.step(this.state.value, this.now(), t);
+      this.talk.step(this.state.value, this.now());
       return;
     }
 
@@ -432,6 +434,8 @@ export class Session {
     spawn: () => new Worker(new URL('../ai/worker.ts', import.meta.url), { type: 'module' }),
     seed: () => Math.floor(Math.random() * 2 ** 31),
   });
+
+  private talk = new BotTalk({ act: (who, i) => this.mutate((d) => reduce(d, who, i, this.now(), Math.random)), rand: Math.random });
 
   /* --------------------------------------------------------------- saída */
 

@@ -20,6 +20,9 @@ export interface Member {
   bot?: BotLevel;
   /** Bot jogando no lugar de alguém que caiu. */
   auto?: BotLevel | null;
+  /** Partidas vencidas e disputadas nesta mesa. */
+  won?: number;
+  played?: number;
 }
 
 export interface Config {
@@ -30,9 +33,15 @@ export interface Config {
   guide: Guide;
   breakRule: 'winner' | 'alternate';
   radio: 'todos' | 'anfitriao';
+  /** O bot participa da conversa. */
+  botTalk: boolean;
 }
 
 export interface LastShot { no: number; by: Side; before: BallPos[]; input: ShotInput; at: number; dur: number }
+
+/** Números da partida atual, por jogador. */
+export interface Stats { shots: number; potted: number; fouls: number; run: number; best: number; time: number }
+const noStats = (): Stats => ({ shots: 0, potted: 0, fouls: 0, run: 0, best: 0, time: 0 });
 
 export interface Match {
   id: string;
@@ -47,11 +56,14 @@ export interface Match {
   pausedAt: number | null;
   stalemate: [boolean, boolean];
   extension: [boolean, boolean];
+  stats: [Stats, Stats];
+  /** Desde quando a vez atual está valendo, para o tempo médio. */
+  turnAt: number;
 }
 
 export interface Result { winner: string | null; loser: string | null; reason: string; at: number; wins: [number, number]; players: [string, string] }
 
-export interface Track { id: string; vid: string; title: string; by: string; dur: number }
+export interface Track { id: string; vid: string; title: string; by: string; from?: string; dur: number }
 export interface Radio {
   queue: Track[];
   current: Track | null;
@@ -105,7 +117,8 @@ export type Intent =
   | { t: 'radio'; op: RadioOp };
 
 export type RadioOp =
-  | { o: 'add'; vid: string; title: string }
+  | { o: 'add'; vid: string; title: string; now?: boolean }
+  | { o: 'play'; id: string }
   | { o: 'remove'; id: string }
   | { o: 'move'; id: string; to: number }
   | { o: 'skip'; id: string }
@@ -115,7 +128,7 @@ export type RadioOp =
   | { o: 'ended'; id: string }
   | { o: 'error'; id: string; code: number };
 
-export const DEFAULT_CONFIG: Config = { mode: 'bola8', call: 'final', raceTo: 1, clock: 60, guide: 'parcial', breakRule: 'alternate', radio: 'todos' };
+export const DEFAULT_CONFIG: Config = { mode: 'bola8', call: 'final', raceTo: 1, clock: 60, guide: 'parcial', breakRule: 'alternate', radio: 'todos', botTalk: true };
 export const CLAIM_AFTER = 45_000;
 export const AUTO_WO = 180_000;
 export const FRAME_PAUSE = 8_000;
@@ -123,6 +136,7 @@ export const NEXT_CHALLENGER = 12_000;
 const DECISION_TIME = 30_000;
 const GONE_AFTER = 90_000;
 const MAX_QUEUE = 100;
+const MAX_PER_USER = 40;
 
 export function newRoom(code: string, host: string, now: number): RoomState {
   void now;
@@ -166,7 +180,7 @@ function startMatch(s: RoomState, now: number, seed: number, keepId?: string) {
   s.match = {
     id: uid(s) + '-' + (seed >>> 0).toString(36), players: [a, b], wins: [0, 0], frame: 1,
     game: newGame(s.config.mode, s.config.call, breaker, seed >>> 0), shotNo: 0, lastShot: null, deadline: null, pausedAt: null,
-    stalemate: [false, false], extension: [false, false],
+    stalemate: [false, false], extension: [false, false], stats: [noStats(), noStats()], turnAt: now + 1500,
   };
   s.phase = 'playing';
   s.result = null;
@@ -187,6 +201,12 @@ function finishMatch(s: RoomState, winner: Side | null, reason: string, now: num
   m.pausedAt = null;
   s.rematch = [];
   s.nextAt = null;
+  if (w) for (const id of m.players) {
+    const q = member(s, id);
+    if (!q) continue;
+    q.played = (q.played ?? 0) + 1;
+    if (id === w) q.won = (q.won ?? 0) + 1;
+  }
   if (w) say(s, `${member(s, w)?.nick ?? '?'} venceu ${member(s, l)?.nick ?? '?'}`, now + delay);
   scheduleNext(s, now + delay);
 }
@@ -239,6 +259,7 @@ function nextFrame(s: RoomState, now: number, seed: number) {
   m.lastShot = null;
   m.stalemate = [false, false];
   m.extension = [false, false];
+  m.turnAt = now + 1000;
   s.phase = 'playing';
   s.nextAt = null;
   resetClock(s, now + 1000);
@@ -353,6 +374,7 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       const p = i.patch;
       const locked = s.phase === 'playing' || s.phase === 'frameEnd';
       const c = { ...s.config };
+      if (typeof p.botTalk === 'boolean') c.botTalk = p.botTalk;
       if (p.radio === 'todos' || p.radio === 'anfitriao') c.radio = p.radio;
       if (p.guide && ['completa', 'parcial', 'desligada'].includes(p.guide) && !locked) c.guide = p.guide;
       if (!locked) {
@@ -385,6 +407,7 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       m.game = g;
       m.shotNo++;
       m.lastShot = null;
+      m.turnAt = now;
       resetClock(s, now);
       return null;
     }
@@ -396,15 +419,26 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       return null;
     case 'stalemate':
       if (!m || side === null || s.phase !== 'playing') return 'indisponível';
-      m.stalemate[side] = i.on;
-      if (i.on && autoLevel(member(s, m.players[other(side)]))) m.stalemate[other(side)] = true;
+      if (!i.on) {
+        // Retirar a própria proposta ou recusar a do outro encerra o assunto.
+        const refused = m.stalemate[other(side)];
+        if (refused || m.stalemate[side]) say(s, refused ? `${me!.nick} recusou o impasse` : `${me!.nick} retirou o impasse`, now);
+        m.stalemate = [false, false];
+        return null;
+      }
+      if (m.stalemate[side]) return null;
+      m.stalemate[side] = true;
+      if (!m.stalemate[other(side)]) say(s, `${me!.nick} propôs impasse`, now);
+      if (autoLevel(member(s, m.players[other(side)]))) m.stalemate[other(side)] = true;
       if (m.stalemate[0] && m.stalemate[1]) {
         // Impasse: quem deu a saída repete.
         m.game = newGame(m.game.mode, m.game.call, m.game.breaker, seed());
         m.shotNo++;
         m.lastShot = null;
         m.stalemate = [false, false];
-        say(s, 'Impasse: a partida foi remontada', now);
+        m.stats = [noStats(), noStats()];
+        m.turnAt = now + 1000;
+        say(s, 'Impasse aceito: a mesa foi remontada', now);
         resetClock(s, now + 1000);
       }
       return null;
@@ -456,11 +490,21 @@ export function playShot(s: RoomState, side: Side, input: ShotInput, now: number
   const err = checkShot(m.game, side, input);
   if (err) return err;
   const out = applyShot(m.game, input);
+  const st = m.stats[side], last = out.state.last;
+  st.shots++;
+  st.time += Math.max(0, now - m.turnAt);
+  if (last?.fouls.length && !last.repeated) st.fouls++;
+  // Conta o que valeu: bola caída em falta ou reposta não entra.
+  const good = last && !last.fouls.length && !last.repeated ? last.potted.filter((q) => q.id !== 0).length : 0;
+  st.potted += good;
+  st.run = good ? st.run + good : 0;
+  st.best = Math.max(st.best, st.run);
   const dur = out.sim.duration * 1000;
   m.game = out.state;
   m.shotNo++;
   m.lastShot = { no: m.shotNo, by: side, before: out.before, input, at: now, dur };
   m.stalemate = [false, false];
+  m.turnAt = now + dur;
   resetClock(s, now + dur);
   afterGame(s, now, dur + 900);
   return null;
@@ -477,6 +521,7 @@ function unpause(s: RoomState, now: number) {
   const m = s.match;
   if (!m || m.pausedAt === null) return;
   if (m.deadline !== null) m.deadline += now - m.pausedAt;
+  m.turnAt += now - m.pausedAt;
   m.pausedAt = null;
 }
 
@@ -493,8 +538,18 @@ function radio(s: RoomState, from: string, op: RadioOp, now: number): string | n
     case 'add': {
       if (!/^[\w-]{11}$/.test(op.vid)) return 'link inválido';
       if (r.queue.length >= MAX_QUEUE) return 'fila cheia';
-      r.queue.push({ id: uid(s), vid: op.vid, title: clean(op.title, 120), by: member(s, from)?.nick ?? '', dur: 0 });
+      const by = member(s, from)?.nick ?? '';
+      if (r.queue.filter((q) => q.from === from).length >= MAX_PER_USER) return `você já tem ${MAX_PER_USER} músicas na fila`;
+      const t: Track = { id: uid(s), vid: op.vid, title: clean(op.title, 120), by, from, dur: 0 };
+      if (op.now && (s.config.radio === 'todos' || from === s.host)) { r.queue.unshift(t); next(); } else r.queue.push(t);
       if (!r.current) next();
+      return null;
+    }
+    case 'play': {
+      const k = r.queue.findIndex((q) => q.id === op.id);
+      if (k < 0) return null;
+      r.queue.unshift(...r.queue.splice(k, 1));
+      next();
       return null;
     }
     case 'remove':
@@ -577,7 +632,10 @@ export function tick(s: RoomState, now: number, rand: () => number): boolean {
     }
   }
   if (m && s.phase === 'playing' && m.pausedAt === null && m.deadline !== null && now > m.deadline + 1200) {
+    const late = m.game.pending ? null : m.game.turn;
+    if (late !== null) { m.stats[late].fouls++; m.stats[late].run = 0; }
     m.game = applyTimeout(m.game);
+    m.turnAt = now;
     m.shotNo++;
     m.lastShot = null;
     resetClock(s, now);
