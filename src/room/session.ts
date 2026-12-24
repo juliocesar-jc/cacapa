@@ -6,9 +6,9 @@ import { batch, signal } from '@preact/signals';
 import { Mesh, type Msg, type Peer } from '../net/mesh';
 import { startTicker } from '../net/ticker';
 import type { Option, ShotInput, Side } from '../rules';
-import type { BotJob } from '../ai/worker';
+import { BotDriver } from '../ai/driver';
 import { isPhoto, profile } from './profile';
-import { autoLevel, member, newer, newRoom, presence, reduce, sideOf, successors, tick, type Intent, type RoomState } from './state';
+import { member, newer, newRoom, presence, reduce, sideOf, successors, tick, type Intent, type RoomState } from './state';
 
 export type Status = 'connecting' | 'empty' | 'ready' | 'kicked' | 'closed';
 
@@ -55,9 +55,6 @@ export class Session {
   private stopTick: () => void;
   private saved: RoomState | null = null;
   private everMember = false;
-  private worker: Worker | null = null;
-  private job: { key: string; id: number; at: number } | null = null;
-  private jobSeq = 0;
   private saveTimer = 0;
   private bye = () => this.mesh?.close(false);
 
@@ -154,7 +151,12 @@ export class Session {
 
   private becomeHost(from: RoomState | null) {
     const s = from ? structuredClone(from) : newRoom(this.code, this.id, this.now());
-    if (from) { s.epoch++; s.rev++; s.host = this.id; }
+    if (from) {
+      s.epoch++; s.rev++; s.host = this.id;
+      // Relógio que andou para trás (ajuste do sistema, cópia salva): nada pode ficar no futuro.
+      const l = s.match?.lastShot;
+      if (l && l.at > this.now()) l.at = this.now() - l.dur;
+    }
     this.hostLost = 0;
     const online = this.onlineUsers();
     presence(s, online, this.now());
@@ -383,7 +385,7 @@ export class Session {
         const a = presence(d, this.onlineUsers(), this.now());
         return tick(d, this.now(), Math.random) || a;
       });
-      this.driveBot();
+      this.bot.step(this.state.value, this.now(), t);
       return;
     }
 
@@ -424,57 +426,12 @@ export class Session {
 
   /* ----------------------------------------------------------------- bot */
 
-  private driveBot() {
-    const s = this.state.value;
-    const m = s?.match;
-    if (!s || !m || s.phase !== 'playing' || m.game.phase === 'over' || m.pausedAt !== null) return;
-    const side = m.game.pending?.who ?? m.game.turn;
-    const level = autoLevel(member(s, m.players[side]));
-    if (!level) return;
-    if (m.lastShot && this.now() < m.lastShot.at + m.lastShot.dur + 500) return;
-    const key = `${m.id}/${m.shotNo}`;
-    if (this.job?.key === key && Date.now() - this.job.at < 20000) return;
-    const job = { key, id: ++this.jobSeq, at: Date.now() };
-    this.job = job;
-    if (!this.worker) {
-      this.worker = new Worker(new URL('../ai/worker.ts', import.meta.url), { type: 'module' });
-      this.worker.onmessage = (e) => this.botReply(e.data);
-      this.worker.onerror = () => { this.worker?.terminate(); this.worker = null; this.job = null; };
-    }
-    this.worker.postMessage({ id: job.id, game: m.game, level, seed: Math.floor(Math.random() * 2 ** 31) } satisfies BotJob);
-  }
-
-  private botReply(r: { id: number; opt?: Option | 'pass'; shot?: { input: ShotInput } }) {
-    const job = this.job;
-    if (!job || job.id !== r.id) return;
-    const valid = () => {
-      const m = this.state.value?.match;
-      return this.isHost && m && `${m.id}/${m.shotNo}` === job.key && m.pausedAt === null ? m : null;
-    };
-    const m = valid();
-    if (!m) return;
-    const side = m.game.pending?.who ?? m.game.turn;
-    const who = m.players[side];
-    const act = (i: Intent) => this.mutate((d) => reduce(d, who, i, this.now(), Math.random));
-    if (r.opt) {
-      const opt = r.opt;
-      setTimeout(() => { const q = valid(); if (q) act({ t: 'option', match: q.id, no: q.shotNo, opt }); }, 1400);
-      return;
-    }
-    const input = r.shot!.input;
-    const h = input.shot;
-    const aim = (pw: number): Aim => ({ no: m.shotNo, dx: h.dx, dy: h.dy, a: h.a, b: h.b, el: Math.asin(h.se), pw, cue: input.cue ? [input.cue.x, input.cue.y] : null, pk: input.pocket });
-    const show = (pw: number) => { this.aim = { aim: aim(pw), at: Date.now() }; this.sendAim(aim(pw), true); };
-    const think = Math.max(300, 900 - (Date.now() - job.at)) + Math.random() * 700;
-    setTimeout(() => { if (valid()) show(0); }, think);
-    setTimeout(() => { if (valid()) show(Math.min(1, h.speed / 8.6)); }, think + 900);
-    setTimeout(() => {
-      const q = valid();
-      if (!q) return;
-      const err = act({ t: 'shot', match: q.id, no: q.shotNo + 1, input });
-      if (err) this.job = null;
-    }, think + 1650);
-  }
+  private bot = new BotDriver({
+    act: (who, i) => this.mutate((d) => reduce(d, who, i, this.now(), Math.random)),
+    aim: (a) => { this.aim = { aim: a, at: Date.now() }; this.sendAim(a, true); },
+    spawn: () => new Worker(new URL('../ai/worker.ts', import.meta.url), { type: 'module' }),
+    seed: () => Math.floor(Math.random() * 2 ** 31),
+  });
 
   /* --------------------------------------------------------------- saída */
 
@@ -482,7 +439,7 @@ export class Session {
     this.stopTick();
     clearTimeout(this.saveTimer);
     removeEventListener('pagehide', this.bye);
-    this.worker?.terminate();
+    this.bot.dispose();
     this.mesh?.close(false);
     this.mesh = null;
   }

@@ -5,7 +5,7 @@
  */
 import type { BallPos, Shot } from '../physics/sim';
 import { rng, inHandArea, isFree, seesBothSides } from '../rules/common';
-import { applyShot, geo, legalTargets, needsPocket, onFinal, other, type GameState, type Option, type ShotInput } from '../rules';
+import { applyShot, checkShot, geo, legalTargets, needsPocket, onFinal, other, type GameState, type Option, type ShotInput } from '../rules';
 import type { BotLevel } from '../room/state';
 
 interface Skill { angle: number; power: number; tip: number; cands: number; tune: number; safety: number; robust: number; blunder: number }
@@ -214,7 +214,9 @@ export function think(s: GameState, level: BotLevel, seed: number): BotShot {
     if (!good || good.score < 60) {
       for (let i = 0; i < k.safety; i++) {
         const c = cues[Math.floor(r() * cues.length)];
-        const t = s.balls.find((b) => b.id === targets[Math.floor(r() * targets.length)])!;
+        // O sorteio fica fora do `find`: dentro dele, cada bola seria comparada com um alvo diferente.
+        const id = targets[Math.floor(r() * targets.length)];
+        const t = s.balls.find((b) => b.id === id)!;
         const direct = r() < 0.5;
         const ang = direct ? Math.atan2(t.y - c.y, t.x - c.x) + ((r() - 0.5) * 3.8 * g.spec.R) / Math.max(0.1, hyp(t.x - c.x, t.y - c.y)) : r() * 6.283185307179586;
         const sh = mk(ang, 0.5 + r() * r() * 4.2, (r() - 0.5) * 0.5, (r() - 0.5) * 0.5);
@@ -237,6 +239,25 @@ export function think(s: GameState, level: BotLevel, seed: number): BotShot {
   const soft = s.phase === 'break' ? 0.4 : 1;
   const shot = shake(b.shot, { ...k, angle: k.angle * wild * soft }, r);
   return { input: base(shot, b.cue, b.pocket), score: b.score };
+}
+
+/** Tacada de emergência: aponta para o alvo mais próximo. Sempre aceita pelas regras de mira. */
+export function simpleShot(s: GameState): ShotInput {
+  const cue = s.balls.find((b) => b.id === 0) ?? { id: 0, x: 0, y: 0 };
+  const legal = legalTargets(s);
+  const d = (b: BallPos) => hyp(b.x - cue.x, b.y - cue.y);
+  const t = s.balls.filter((b) => b.id !== 0 && legal.includes(b.id)).sort((a, b) => d(a) - d(b))[0];
+  const ang = t ? Math.atan2(t.y - cue.y, t.x - cue.x) : 0;
+  return { shot: mk(ang, s.phase === 'break' && s.mode !== 'brasileira' ? 7 : 2.4), cue: s.inHand ? { x: cue.x, y: cue.y } : null, pocket: needsPocket(s) ? 0 : null, safety: false, push: false };
+}
+
+/** Nunca lança nem devolve algo que as regras recusem: cai para a tacada de emergência. */
+export function safeThink(s: GameState, level: BotLevel, seed: number): BotShot {
+  try {
+    const b = think(s, level, seed);
+    if (!checkShot(s, s.turn, b.input)) return b;
+  } catch { /* segue para a emergência */ }
+  return { input: simpleShot(s), score: 0 };
 }
 
 function shake(h: Shot, k: Skill, r: () => number): Shot {

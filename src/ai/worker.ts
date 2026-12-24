@@ -1,4 +1,4 @@
-import { decide, think } from './bot';
+import { decide, safeThink } from './bot';
 import type { GameState } from '../rules';
 import type { BotLevel } from '../room/state';
 
@@ -6,6 +6,7 @@ export interface BotJob { id: number; game: GameState; level: BotLevel; seed: nu
 
 self.onmessage = (e: MessageEvent<BotJob>) => {
   const { id, game, level, seed } = e.data;
-  const opt = decide(game);
-  self.postMessage(opt ? { id, opt } : { id, shot: think(game, level, seed) });
+  let opt: ReturnType<typeof decide> = null;
+  try { opt = decide(game); } catch { /* sem decisão: joga */ }
+  self.postMessage(opt ? { id, opt } : { id, shot: safeThink(game, level, seed) });
 };
