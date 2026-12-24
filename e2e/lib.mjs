@@ -83,6 +83,8 @@ export async function play(ps, power = 0.6) {
   const v = await peek(p);
   if (v.pending) { await p.click('.decide .choices button >> nth=0'); await until(async () => (await peek(p)).shotNo > v.shotNo, 'decisão aceita'); return play(ps, power); }
   await p.evaluate(() => { const c = window.cacapa.ctrl.value; if (document.querySelector('.ask-pocket')) c.choosePocket(0); });
+  // A barra entra deslizando: só mede depois que ela para.
+  await p.locator('.power .track').hover({ trial: true });
   const b = await p.locator('.power .track').boundingBox();
   const x = b.x + b.width / 2;
   await p.mouse.move(x, b.y + 8);

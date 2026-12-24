@@ -429,7 +429,7 @@ const tests = {
     await until(async () => /Mesa perfeita/.test(await p.textContent('.toasts')), 'conquista');
     ok(true, 'conquista avisada na hora');
     await p.click('.drill-end .primary');
-    await p.waitForTimeout(600);
+    await until(() => p.evaluate(() => window.cacapa.drill.value.shots.value === 0 && window.cacapa.ctrl.value.myTurn), 'mesa seguinte pronta');
     await p.evaluate(() => { window.cacapa.ctrl.value.setPower(0.05); window.cacapa.ctrl.value.shoot(); });
     await until(() => p.evaluate(() => window.cacapa.drill.value.shots.value === 1 && !window.cacapa.ctrl.value.view.value.animating), 'tacada fraca');
     const n = await p.evaluate(() => { const d = window.cacapa.drill.value; return [d.foul.value, d.state.value.match.game.balls.length === d.table.value.balls.length]; });
@@ -589,16 +589,16 @@ const tests = {
     await p.click('.spin-mini');
     for (const [a, b] of [[0.45, 0], [-0.3, 0.3], [0, -0.45]]) {
       await p.evaluate(([a, b]) => window.cacapa.ctrl.value.setTip(a, b), [a, b]);
-      await p.waitForTimeout(400);
-      const v = await p.evaluate(() => {
+      // O taco desliza até o ponto: espera chegar.
+      let v;
+      await until(async () => { v = await p.evaluate(() => {
         const f = document.querySelector('.face.big').getBoundingClientRect(), m = document.querySelector('.face.big .chalk').getBoundingClientRect();
         const c = window.cacapa.ctrl.value, st = c.stage, q = st.cue.group.position, R = st.g.spec.R, el = c.elevation;
         // Sola em relação ao centro da branca, medida à direita e para cima do taco.
         const x = q.x - c.cue.x, y = -q.z - c.cue.y, z = q.y - R;
         return { panel: [((m.x + m.width / 2 - f.x) / f.width - 0.5) * 2, -((m.y + m.height / 2 - f.y) / f.height - 0.5) * 2], cue: [(x * c.dy - y * c.dx) / R, ((x * c.dx + y * c.dy) * Math.sin(el) + z * Math.cos(el)) / R] };
       });
-      const far = Math.max(...v.panel.map((q, i) => Math.abs(q - v.cue[i])));
-      if (far > 0.02) throw new Error('falhou: painel e taco discordam ' + JSON.stringify(v));
+        return Math.max(...v.panel.map((q, i) => Math.abs(q - v.cue[i]))) <= 0.02; }, 'painel e taco no mesmo ponto', 6000).catch(() => { throw new Error('falhou: painel e taco discordam ' + JSON.stringify(v)); });
     }
     ok(true, 'taco encosta onde o painel mostra');
     await p.evaluate(() => window.cacapa.ctrl.value.setTip(0, 0));
@@ -623,7 +623,7 @@ const tests = {
     ok(Math.abs(turn(was, now)) > 25, `260 px rápido giram ${Math.abs(turn(was, now)).toFixed(0)}°`);
     // Tremor ao soltar: 3 px nos últimos milissegundos não contam.
     await touch('touchStart', [[120, 480]]); for (let i = 1; i <= 10; i++) { await touch('touchMove', [[120 + i * 4, 480]]); await p.waitForTimeout(25); }
-    await p.waitForTimeout(250); await touch('touchMove', [[160.5, 480]]); const calm = await get(); await touch('touchMove', [[163, 481]]); await touch('touchEnd', []); await settle();
+    await p.waitForTimeout(250); await touch('touchMove', [[160.5, 480]]); const calm = await get(); await Promise.all([touch('touchMove', [[163, 481]]), touch('touchEnd', [])]); await settle();
     ok(Math.abs(turn(calm, await get())) < 0.02, 'soltar o dedo não desloca a mira');
     // Tocar numa bola aponta para ela.
     await aim(p, 0.24, 0.085); await p.waitForTimeout(900);

@@ -44,6 +44,34 @@ const lanes = [
     await p.evaluate(() => { document.querySelector('.invite-url').textContent = 'jogacacapa.vercel.app/#/m/EXEMPLO'; });
     await shot(p, 'convite', 1200);
   },
+  async () => {
+    const p = await player(b, 'Marina', { size, quality: 'alta' });
+    await p.evaluate(() => localStorage.setItem('cacapa.desafios', JSON.stringify({ 'f1': 3, 'f2': 3, 'f3': 2, 'f4': 3, 'f5': 3, 'f6': 2 })));
+    await p.reload();
+    await p.waitForSelector('.home');
+    await p.click('text=Desafios');
+    await shot(p, 'desafios', 9000);
+    await p.click('.drill-grid button >> nth=2');
+    await p.waitForTimeout(1500);
+    await p.click('[aria-label="Ver solução"]');
+    await shot(p, 'replay', 3200);
+  },
+  async () => {
+    const p = await player(b, 'Marina', { size, quality: 'alta' });
+    await p.click('text=Jogar contra o bot');
+    await p.waitForSelector('.lobby');
+    await p.click('.hall.noite'); await p.click('.cloths button >> nth=5'); await p.click('.cues button >> nth=2');
+    await p.evaluate(() => document.querySelector('.looks').scrollIntoView({ block: 'end' }));
+    await shot(p, 'aparencia', 2500);
+    await p.click('.hall.clube'); await p.click('.cloths button >> nth=0');
+    await p.click('[aria-label="Formato"] >> text=Copa de 8');
+    await p.click('text=Sortear a chave');
+    await p.waitForSelector('.score');
+    await p.waitForTimeout(1500);
+    await p.evaluate(() => { const s = window.cacapa.session.value, m = s.state.value.match; s.bot.port.act(m.players.find((x) => x !== s.id), { t: 'concede' }); });
+    await p.waitForSelector('.cup-end', { timeout: 40000 });
+    await shot(p, 'campeonato', 2000);
+  },
 ];
 const only = process.argv[2];
 for (const [i, f] of lanes.entries()) if (!only || +only === i) await f();
