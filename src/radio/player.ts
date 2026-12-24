@@ -7,6 +7,7 @@
  *  - caixa real: o vídeo toca numa janelinha, o usuário autoriza capturar o áudio dela e o som passa
  *    por filtro de alto-falante, reverberação do salão e posição 3D. Chrome e Edge no computador.
  */
+import { talking } from '../net/voice';
 import { effect, signal } from '@preact/signals';
 import * as THREE from 'three';
 import { audio } from '../audio/sfx';
@@ -200,7 +201,7 @@ export function attachRadio(el: HTMLElement, s: Session) {
     if (r !== prev) { prev = r; yt?.set(r); }
     sendPopup();
   });
-  const b = effect(() => { void settings.value.music; void settings.value.speaker; void radioStatus.value; apply(); });
+  const b = effect(() => { void settings.value.music; void settings.value.speaker; void radioStatus.value; void talking.value; apply(); });
   const t = setInterval(() => sendPopup(), 4000);
   stop = () => { a(); b(); clearInterval(t); };
 }
@@ -220,11 +221,14 @@ export function detachRadio() {
 export function radioGesture() { yt?.resume(); makeBed(); apply(); }
 export function setRadioOn(on: boolean) { saveSettings({ radioOn: on }); }
 
+/** Alguém falando na voz: a música abaixa um pouco, e volta sozinha. */
+const duck = () => (talking.value.size ? 0.45 : 1);
+
 function apply() {
   const { music, speaker, radioOn } = settings.value;
   const c = audio();
-  if (chain && c) chain.out.gain.setTargetAtTime(radioOn ? music * 1.6 : 0, c.currentTime, 0.05);
-  const near = speaker ? distance : 1;
+  if (chain && c) chain.out.gain.setTargetAtTime(radioOn ? music * 1.6 * duck() : 0, c.currentTime, 0.12);
+  const near = (speaker ? distance : 1) * duck();
   yt?.setVolume(music * near);
   if (speaker && radioStatus.value === 'playing' && c?.state === 'running') makeBed();
   if (bed && c) {

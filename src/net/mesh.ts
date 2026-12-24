@@ -22,7 +22,7 @@ const BROKERS = [
 ];
 
 const env = import.meta.env ?? {};
-const ICE: RTCIceServer[] = [
+export const ICE: RTCIceServer[] = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
   // TURN opcional, definido no build (VITE_TURN_URL, VITE_TURN_USER, VITE_TURN_PASS).
   ...(env.VITE_TURN_URL ? [{ urls: env.VITE_TURN_URL as string, username: env.VITE_TURN_USER as string, credential: env.VITE_TURN_PASS as string }] : []),
@@ -203,6 +203,9 @@ export class Mesh {
   }
 
   /* ------------------------------------------------------------- presença */
+
+  /** Algo do batimento mudou: conta já, sem esperar o próximo. */
+  poke() { this.beat(true); }
 
   private beat(relay: boolean) {
     if (this.closed || !this.key) return;
