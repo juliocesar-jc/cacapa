@@ -1,0 +1,85 @@
+# Arquitetura
+
+O site é só arquivos estáticos. Toda a partida acontece nos navegadores de quem está na mesa.
+
+```mermaid
+flowchart LR
+  subgraph Navegador de cada pessoa
+    UI["ui: telas (Preact)"] --> S["room/session: intenções, reconexão"]
+    C["game/controller: mira e animação"] --> S
+    C --> R["render: mesa 3D (Three.js)"]
+    S --> ST["room/state: estado da sala"]
+    ST --> RU["rules: regras"]
+    RU --> P["physics: simulação"]
+    B["ai: bot (em worker)"] --> S
+    S --> G["room/guard: validação"]
+    G --> M["net/mesh: rede"]
+  end
+  M <-->|"WebRTC direto"| O["Outros navegadores"]
+  M <-->|"encontro cifrado e assinado"| Q["Brokers MQTT públicos"]
+  Q <--> O
+```
+
+## Por onde começar a ler
+
+| Pasta | O que faz |
+|---|---|
+| `src/physics` | simulação por eventos, geometria da mesa |
+| `src/rules` | os quatro jogos, como função pura: estado e tacada entram, estado novo sai |
+| `src/room` | estado replicado, sucessão de anfitrião, validação do que chega, perfil |
+| `src/net` | encontro por MQTT, canal WebRTC, chaves e assinaturas |
+| `src/ai` | escolha da tacada, ritmo do bot e conversa |
+| `src/game` | liga o estado à cena: mira, câmera, animação da tacada |
+| `src/render` | mesa, bolas, sala, linhas de mira, bolas que caem no chão |
+| `src/radio` | YouTube sincronizado e caixa de som |
+| `src/ui` | telas e controles |
+
+## Física
+
+Está em `src/physics`. A simulação não anda em passos fixos: calcula o instante exato do próximo evento (choque, tabela, caçapa, fim do deslize) e resolve a trajetória entre eventos por fórmula. Nenhuma bola atravessa outra, em qualquer força.
+
+- deslize, rolamento e giro com atritos separados; seguida, recuo e efeito lateral;
+- arrasto entre bolas (throw) e transferência de giro;
+- tabela com impulso integrado, que responde a velocidade, ângulo e efeito;
+- contato elástico para triângulo e bolas coladas;
+- taco elevado: curva, massé e salto.
+
+Usa só soma, subtração, multiplicação, divisão e raiz quadrada, que dão o mesmo resultado em qualquer navegador. Por isso a rede transmite a tacada, e não a posição das bolas.
+
+## Rede
+
+1. **Encontro.** Brokers MQTT públicos (EMQX, HiveMQ, Mosquitto), ao mesmo tempo. O tópico é um hash do código da sala e o conteúdo vai cifrado com AES-GCM; a chave sai do código, que só existe no link.
+2. **Jogo.** Canal WebRTC direto entre os navegadores.
+3. **Contingência.** Se a rede impedir a ligação direta, a partida segue pelo encontro cifrado, com um pouco mais de atraso.
+
+Quem tem o link entra na sala: trate-o como convite. Veja [SECURITY.md](../SECURITY.md). Os brokers são serviços gratuitos de terceiros, sem garantia. Se os três caírem juntos, salas novas não se formam e quem depende da contingência perde a conexão.
+
+Para melhorar a ligação direta em redes fechadas, defina um TURN antes do build: `VITE_TURN_URL`, `VITE_TURN_USER`, `VITE_TURN_PASS`. Essas credenciais ficam visíveis no site publicado.
+
+Um dos navegadores é o anfitrião: confere as jogadas e distribui o estado. Todos têm a cópia completa.
+
+| Situação | O que acontece |
+|---|---|
+| Alguém recarrega ou reabre o link | volta ao próprio lugar, com a mesa igual |
+| Jogador cai | partida e relógio pausam; o outro espera, chama um bot ou, após 45 s, vence por W.O. |
+| Não volta em 3 min | W.O. automático |
+| Anfitrião cai | o participante mais antigo assume em segundos |
+| Anfitrião volta | retoma o lugar de jogador, sem disputar o comando |
+| Os dois caem juntos | a partida volta da cópia salva no navegador (até 12 h) |
+| Alguém sai de propósito | o outro vence e, se preciso, vira anfitrião |
+
+Como não há servidor, um anfitrião que altere o próprio código pode trapacear. É um jogo entre amigos.
+
+### Por que um bot não trava a partida
+
+O bot pensa num worker. O anfitrião acompanha pelo relógio da sala: se o worker falhar, morrer ou passar de 9 s, uma tacada simples entra no lugar. Trocar de anfitrião no meio do pensamento também não perde a vez.
+
+## Rádio
+
+O navegador não deixa uma página mexer no áudio de um vídeo do YouTube incorporado. Por isso há dois modos, ambos desligáveis em Ajustes:
+
+- **Efeito de caixa de som** (padrão, em todo navegador): o volume acompanha a distância até a caixa e entram chiado e ronco de alto-falante. O som do vídeo em si não é filtrado.
+- **Caixa de som real** (Chrome e Edge no computador): o vídeo toca numa janelinha, você autoriza compartilhar o áudio dela e o som passa por filtro de alto-falante, saturação, eco do salão e posição 3D.
+
+Vídeos cujo dono proíbe tocar fora do YouTube são pulados.
+
