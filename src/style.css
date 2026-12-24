@@ -16,7 +16,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0906; color: var(--bone); font: 500 15px/1.4 var(--text); -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
 /* Só vale selecionar o que alguém copiaria. */
-:is(input, .log p, .bubbles p, .copyable, .rules, .more, .code) { -webkit-user-select: text; user-select: text; }
+:is(input, .log p, .bubbles p, .copyable, .rules, .more) { -webkit-user-select: text; user-select: text; }
 img, svg { -webkit-user-drag: none; }
 h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
@@ -289,6 +289,16 @@ dialog .body { padding: 6px 22px 22px; display: grid; gap: 13px; }
 .keys dt { font-weight: 600; line-height: 1.7; } .keys dd { color: var(--muted); line-height: 1.7; }
 .howlist { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 26px; } .howlist section { display: grid; gap: 6px; align-content: start; } .howlist h3 { font: 700 17px var(--display); color: var(--mustard); margin: 0; } .howlist p { font-size: 14px; color: var(--muted); } .howlist section:last-child { grid-column: 1 / -1; }
 .howlist .keys { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 3px 12px; }
+
+/* convite */
+.invite-box { display: grid; grid-template-columns: 208px 1fr; gap: 20px; align-items: center; }
+.qr { width: 100%; display: block; border-radius: 12px; } .qr text { font-family: var(--display); }
+.invite-side { display: grid; gap: 11px; min-width: 0; } .invite-side h3 { margin: 0 0 2px; } .invite-side p { font-size: 14px; }
+.invite-side button { min-height: 46px; }
+p.invite-url { font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
+.invite-here { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding-top: 13px; font-size: 14px; color: var(--muted); }
+.faces { display: inline-flex; } .faces .avatar + .avatar { margin-left: -8px; } .faces .avatar { box-shadow: 0 0 0 2px #1f1712; }
+@media (max-width: 480px) { .invite-box { grid-template-columns: 1fr; gap: 16px; } .invite-box .qr { width: min(248px, 72vw, 40dvh); margin: 0 auto; } }
 
 .toasts { position: fixed; top: 104px; left: 50%; translate: -50% 0; display: grid; gap: 6px; justify-items: center; z-index: 20; pointer-events: none; width: min(460px, calc(100% - 28px)); }
 .toasts p { background: var(--bone); color: var(--ink); font-weight: 600; padding: 10px 16px; border-radius: var(--r); box-shadow: 0 6px 22px #0008; overflow-wrap: anywhere; }

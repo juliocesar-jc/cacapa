@@ -3,19 +3,9 @@ import type { ComponentChildren } from 'preact';
 import type { CallMode, Mode, Side } from '../rules';
 import type { Session } from '../room/session';
 import { member, type BotLevel, type Config } from '../room/state';
-import { goOnline, inviteUrl } from './app';
-import { Avatar, copyText, Icon, Pick, toast } from './bits';
+import { Avatar, Icon, Pick } from './bits';
 import { tip } from './controls';
 import { BOTS, GUIDES, MODES, OPTIONS } from './text';
-
-export async function invite(s: Session) {
-  if (!s.online.value) goOnline();
-  const url = inviteUrl(s.code);
-  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-    try { await navigator.share({ title: 'Caçapa', text: 'Bora uma sinuca?', url }); return; } catch { /* cancelou: copia */ }
-  }
-  toast((await copyText(url)) ? 'Link copiado. Mande para o seu amigo.' : url, 'good');
-}
 
 const LEVEL_TIPS: Record<BotLevel, string> = {
   iniciante: 'Erra bastante e deixa bola fácil', boteco: 'Mata as fáceis, sofre nas longas', clube: 'Joga posição e sabe defender', profissional: 'Quase não erra e pune qualquer vacilo',
@@ -72,7 +62,7 @@ function Option({ k, open, children }: { k: keyof typeof OPTIONS; open: { value:
   );
 }
 
-export function Lobby({ s, onRules }: { s: Session; onRules: () => void }) {
+export function Lobby({ s, onRules, onInvite }: { s: Session; onRules: () => void; onInvite: () => void }) {
   const st = s.state.value!;
   const c = st.config;
   const host = s.isHost;
@@ -108,7 +98,7 @@ export function Lobby({ s, onRules }: { s: Session; onRules: () => void }) {
       <footer>
         {seated || host ? <button class={full ? 'primary' : ''} disabled={!full} onClick={() => s.dispatch({ t: 'start' })}>{full ? 'Começar' : 'Falta um jogador'}</button>
           : <><p>Você está assistindo. {full ? 'Entre na fila para jogar contra quem vencer.' : 'Há uma vaga na mesa.'}</p>{full && <button class={queued ? '' : 'primary'} onClick={() => s.dispatch({ t: 'queue', on: !queued })}>{queued ? 'Sair da fila' : 'Entrar na fila'}</button>}</>}
-        <button class={full ? '' : 'primary'} onClick={() => void invite(s)}><Icon n="link" /> Copiar convite</button>
+        <button class={full ? '' : 'primary'} onClick={onInvite}><Icon n="qr" /> Convidar</button>
       </footer>
     </section>
   );

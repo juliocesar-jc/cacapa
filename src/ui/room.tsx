@@ -13,12 +13,13 @@ import { Check, percent, SliderRow, tip } from './controls';
 import { HelpDialog } from './help';
 import { ProfileForm } from './home';
 import { Controls, Decision, Ending, muted, Paused, Scoreboard, StalemateAsk, Status, useInset } from './hud';
-import { invite, Lobby } from './lobby';
+import { InviteDialog } from './invite';
+import { Lobby } from './lobby';
 import { RadioDock, RadioPanel, Speaker } from './radio';
 import { BOTS, MODES, RULES } from './text';
 
 type Tab = 'mesa' | 'chat' | 'radio';
-type Modal = 'ajustes' | 'regras' | 'ajuda' | 'sair' | 'desistir' | 'impasse' | null;
+type Modal = 'convite' | 'ajustes' | 'regras' | 'ajuda' | 'sair' | 'desistir' | 'impasse' | null;
 
 export function Room({ s, c }: { s: Session; c: Controller }) {
   const tab = useSignal<Tab | null>(null);
@@ -70,12 +71,12 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
   return (
     <div class={`room${tab.value ? ' with-drawer' : ''}`}>
       {st && playing && <><Scoreboard s={s} c={c} /><Status s={s} c={c} /><Controls s={s} c={c} /><Decision s={s} c={c} /><StalemateAsk s={s} c={c} /><Paused s={s} c={c} /><Ending s={s} c={c} /></>}
-      {st && !playing && <Lobby s={s} onRules={() => { modal.value = 'regras'; }} />}
+      {st && !playing && <Lobby s={s} onRules={() => { modal.value = 'regras'; }} onInvite={() => { modal.value = 'convite'; }} />}
       {!st && <Waiting s={s} />}
       {alone && <p class="netbar" role="status">Sem conexão. Tentando voltar para a sala.</p>}
 
       <nav class="top" aria-label="Menu">
-        {st && playing && <button class="invite" onClick={() => void invite(s)} {...tip('Copia o link desta mesa')}><Icon n="link" /><span>Convidar</span></button>}
+        {st && playing && <button class="invite" onClick={() => { modal.value = 'convite'; }} aria-label="Convidar" {...tip('QR code e link desta mesa')}><Icon n="qr" /><span>Convidar</span></button>}
         {st && (
           <>
             <button aria-label="Mesa e fila" aria-pressed={tab.value === 'mesa'} onClick={() => open('mesa')} {...tip('Quem está na mesa e na fila')}><Icon n="people" /><span class="count">{st.members.filter((m) => m.online && !m.bot).length}</span></button>
@@ -104,6 +105,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
         </aside>
       )}
 
+      {modal.value === 'convite' && st && <InviteDialog s={s} onClose={() => { modal.value = null; }} />}
       {modal.value === 'ajustes' && <SettingsDialog s={s} onClose={() => { modal.value = null; }} />}
       {modal.value === 'regras' && st && (
         <Dialog wide title={`Regras: ${MODES[st.config.mode].name}`} onClose={() => { modal.value = null; }}>
@@ -162,7 +164,7 @@ function Waiting({ s }: { s: Session }) {
   );
 }
 
-function People({ s, ask }: { s: Session; ask: (m: 'impasse' | 'desistir') => void }) {
+function People({ s, ask }: { s: Session; ask: (m: 'convite' | 'impasse' | 'desistir') => void }) {
   const st = s.state.value!;
   const inQueue = st.queue.includes(s.id), seated = st.seats.includes(s.id);
   const m = st.match, side = sideOf(st, s.id);
@@ -181,6 +183,7 @@ function People({ s, ask }: { s: Session; ask: (m: 'impasse' | 'desistir') => vo
   const watchers = st.members.filter((q) => !st.seats.includes(q.id) && !st.queue.includes(q.id));
   return (
     <div class="pane">
+      <button onClick={() => ask('convite')}><Icon n="qr" />Convidar alguém</button>
       <h3>Na mesa</h3>
       <ul class="people">{st.seats.map((id) => id && row(id, member(st, id)?.bot ? `Bot ${BOTS[member(st, id)!.bot!].toLowerCase()}` : 'Jogando'))}</ul>
       <h3>Linha de fora</h3>
