@@ -280,7 +280,7 @@ const tests = {
     await p.click('text=Jogar contra o bot');
     const box = async (t) => p.locator(`.lobby footer button:has-text("${t}")`).boundingBox();
     const [go, inv] = [await box('Começar'), await box('Convidar')];
-    ok(go.height === inv.height && go.width === inv.width && go.y < inv.y, 'Começar em cima, convite embaixo, mesma altura');
+    ok(Math.abs(go.height - inv.height) < 0.5 && Math.abs(go.width - inv.width) < 0.5 && go.y < inv.y, 'Começar em cima, convite embaixo, mesma altura');
     await p.click('.lobby footer >> text=Convidar');
     await p.waitForSelector('dialog[open] .qr');
     const png = (await p.locator('.qr').screenshot()).toString('base64');

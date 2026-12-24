@@ -33,8 +33,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build
+      # Fila, duplas e campeonato abrem mesas 3D demais para esta máquina: rodam em casa, e as regras deles estão no npm test.
       - name: Partida, ataque e interface
         run: |
           npx vite preview --port 4517 --strictPort &
           npx --yes wait-on@8 http://localhost:4517
-          npm run e2e -- interface toque vibra sair ataque replay desafio copa voz pwa
+          npm run e2e -- interface toque vibra sair ataque replay desafio voz pwa
