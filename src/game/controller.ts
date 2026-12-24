@@ -7,25 +7,26 @@ import { sampleTrack, simulate, St, type BallPos, type Sample, type Shot, type S
 import {
   applyShot, cueFloor, defaultCue, legalTargets, maxElevation, needsPocket, newGame, tableOf, validCue, type GameState, type Mode, type ShotInput, type Side,
 } from '../rules';
+import { powerOf, speedOf } from '../rules/cue';
 import type { Session } from '../room/session';
 import { settings } from '../room/profile';
-import { sfx } from '../audio/sfx';
+import { sfx, type Ear } from '../audio/sfx';
 import { radioLevel, radioPlaying, setListener } from '../radio/player';
 import { member } from '../room/state';
 import type { CueStyle } from '../render/cue';
 import { Stage, type CamMode } from '../render/stage';
+import { stepFall, type Falling } from './fall';
 import { aimGuide } from './guide';
 import { buzz, strike } from './haptics';
 import { gain, Release, Speed } from './steer';
 
-export const speedOf = (p: number) => 0.12 + 8.3 * Math.pow(p, 1.7);
 const STRIKE = 0.1;
 
 export interface View { match: string; shotNo: number; game: GameState; animating: boolean; players: [string, string] }
 
 interface Anim {
   no: number; sim: SimResult; events: SimEvent[]; next: number; start: number; t: number; shot: Shot; by: Side;
-  falls: Map<number, { t: number; x: number; y: number; vx: number; vy: number; z: number; vz: number; pocket: number }>;
+  falls: Map<number, Falling & { at: number }>;
   /** Saíram da mesa: quem as desenha agora é o chão da sala. */
   gone: Set<number>;
   power: number; local: boolean;
@@ -101,7 +102,7 @@ export class Controller {
   constructor(canvas: HTMLCanvasElement, private session: Session) {
 
     this.stage = new Stage(canvas);
-    this.stage.onFloorHit = (v, x) => sfx.floor(v, x);
+    this.stage.onFloorHit = (v, x, y, on) => sfx.floor(v, this.ear(x, y), on);
     this.bind(canvas);
     this.off.push(effect(() => {
       this.stage.setQuality(settings.value.quality);
@@ -150,7 +151,7 @@ export class Controller {
   private shot(p: number): Shot {
     const { a, b } = this.tip.value, el = this.elevation;
     const l = Math.sqrt(this.dx * this.dx + this.dy * this.dy);
-    return { dx: this.dx / l, dy: this.dy / l, speed: speedOf(p), a, b, ce: Math.cos(el), se: Math.sin(el) };
+    return { dx: this.dx / l, dy: this.dy / l, speed: speedOf(p, Math.sin(el)), a, b, ce: Math.cos(el), se: Math.sin(el) };
   }
 
   /* --------------------------------------------------- estado -> mesa */
@@ -227,6 +228,7 @@ export class Controller {
     this.aimAtDefault(m.game);
     this.guideDirty = true;
     const mine = this.myTurn;
+    if (first) this.cups.fill(0);
     if (first) { this.watchCam = 'topo'; this.aimCam = 'mira'; }
     if (mine) this.setCam(m.game.inHand && m.game.phase !== 'break' ? 'topo' : this.aimCam, false);
     else if (this.wasMine || first) this.setCam(this.watchCam, false);
@@ -326,7 +328,7 @@ export class Controller {
     this.down.value = [];
     this.anim = {
       no, sim, events: [...sim.events].sort((a, b) => a.t - b.t), next: 0, start: performance.now() / 1000 + (late ? -late : STRIKE), t: late ? late : -STRIKE,
-      shot, by, falls: new Map(), gone: new Set(), power: Math.pow(Math.max(0, (shot.speed - 0.12) / 8.3), 1 / 1.7), local,
+      shot, by, falls: new Map(), gone: new Set(), power: powerOf(shot.speed, shot.se), local,
     };
     this.pull = 0.02 + this.anim.power * 0.2;
     this.glide = null;
@@ -350,7 +352,7 @@ export class Controller {
     }
   }
 
-  private event(a: Anim, e: SimEvent, silent: boolean) {
+  private event(a: Anim, e: SimEvent, silent: boolean, since = 0) {
     if (e.k === 'pocket' || e.k === 'out') {
       const i = a.sim.ids.indexOf(e.a);
       const s = sampleTrack(a.sim.tracks[i], Math.max(0, e.t - 1e-6), this.sample);
@@ -358,19 +360,23 @@ export class Controller {
         // Saiu da mesa: segue pelo chão da sala como objeto solto.
         a.gone.add(e.a);
         this.stage.place(e.a, s.x, s.y, s.z, false);
-        if (!silent) this.stage.release(e.a, s.vx, s.vy, 0.6);
-      } else a.falls.set(e.a, { t: e.t, x: s.x, y: s.y, vx: s.vx, vy: s.vy, z: s.z, vz: 0, pocket: e.p });
+        if (!silent) this.stage.release(e.a, s.vx, s.vy, Math.max(0.5, s.vz ?? 0));
+      } else a.falls.set(e.a, { at: e.t, x: s.x, y: s.y, z: s.z, vx: s.vx, vy: s.vy, vz: s.vz ?? 0, wx: s.wx, wy: s.wy, wz: s.wz, pocket: e.p, age: 0, done: false, hits: 0 });
       this.down.value = [...this.down.value, e.a];
       if (!silent && a.local && e.k === 'pocket' && e.a !== 0) buzz('pocket');
     }
     if (silent) return;
-    const pan = (x: number, y: number) => (this.cam.value === 'topo' ? x : (x * -this.dy + y * this.dx) * -1.4);
-    if (e.k === 'bb') sfx.click(e.s, pan(e.x, e.y));
-    else if (e.k === 'bc') sfx.rail(e.s, pan(e.x, e.y));
-    else if (e.k === 'pocket') { const p = this.stage.g.pockets[e.p]; sfx.pocket(e.s, pan(p.x, p.y)); }
+    const pan = (x: number, y: number) => this.ear(x, y);
+    // Vários toques cabem no mesmo quadro: cada um sai no seu instante, e a saída estala em vez de dar um baque só.
+    const after = Math.max(0, e.t - since);
+    if (e.k === 'bb') sfx.click(e.s, pan(e.x, e.y), after);
+    else if (e.k === 'bc') sfx.rail(e.s, pan(e.x, e.y), after);
     else if (e.k === 'cue') sfx.cue(e.s, pan(this.cue.x, this.cue.y));
-    else if (e.k === 'land') sfx.land(e.s, 0);
+    else if (e.k === 'land') { const s = sampleTrack(a.sim.tracks[a.sim.ids.indexOf(e.a)], e.t, this.sample); sfx.land(e.s, pan(s.x, s.y), after); }
   }
+
+  /** De onde o som vem, vista da câmera atual. */
+  private ear(x: number, y: number): Ear { return this.stage.hear(x, y); }
 
   /** Cada lado joga com um taco, e cada bot tem o seu. */
   private cueStyle(side: Side): CueStyle {
@@ -383,20 +389,17 @@ export class Controller {
     const t = performance.now() / 1000 - a.start;
     const from = Math.max(0, a.t);
     a.t = t;
-    while (a.next < a.events.length && a.events[a.next].t <= t) this.event(a, a.events[a.next++], false);
-    const R = this.stage.g.spec.R;
+    while (a.next < a.events.length && a.events[a.next].t <= t) this.event(a, a.events[a.next++], false, from);
+    let flow = 0, fx = 0, fy = 0;
     a.sim.ids.forEach((id, i) => {
       if (a.gone.has(id)) return;
       const f = a.falls.get(id);
       if (f) {
-        const q = t - f.t;
-        let x = f.x + f.vx * q, y = f.y + f.vy * q;
-        const z = f.z + f.vz * q - 4.9 * q * q;
-        // Fica dentro do copo da caçapa enquanto cai.
-        const p = this.stage.g.pockets[f.pocket], ex = x - p.x, ey = y - p.y, d = Math.hypot(ex, ey), lim = p.r - R;
-        if (d > lim && lim > 0) { x = p.x + (ex / d) * lim; y = p.y + (ey / d) * lim; }
-        this.stage.place(id, x, y, z, z > -0.12);
-        this.stage.spin(id, -f.vy / R, f.vx / R, 0, dt);
+        if (f.done) return;
+        stepFall(f, Math.max(0, t - Math.max(from, f.at)), this.stage.g, (v) => sfx.liner(v, this.ear(f.x, f.y)));
+        this.stage.place(id, f.x, f.y, f.z, !f.done);
+        if (f.done) sfx.cup(this.cups[f.pocket]++, this.ear(f.x, f.y));
+        this.stage.spin(id, f.wx, f.wy, f.wz, dt);
         return;
       }
       // Integra a rotação em passos curtos para o giro não "pular" em bolas rápidas.
@@ -409,7 +412,9 @@ export class Controller {
       }
       sampleTrack(a.sim.tracks[i], Math.max(0, t), s);
       this.stage.place(id, s.x, s.y, s.z);
+      if (s.st === St.Slide || s.st === St.Roll) { const v = Math.hypot(s.vx, s.vy); flow += v; fx += s.x * v; fy += s.y * v; }
     });
+    sfx.roll(flow, flow ? this.ear(fx / flow, fy / flow) : undefined);
     // Taco: avança até a bola e some.
     this.stage.setCueStyle(this.cueStyle(a.by));
     const k = t < 0 ? 1 + t / STRIKE : 1;
@@ -423,7 +428,7 @@ export class Controller {
       this.refused += dt;
       if (this.refused > 1) { this.refused = 0; this.anim = null; this.settle(); return; }
     } else this.refused = 0;
-    if (t > a.sim.duration + 0.25) {
+    if (t > a.sim.duration + 0.25 && [...a.falls.values()].every((f) => f.done)) {
       if (m && m.shotNo >= a.no) { this.anim = null; this.finish(a.no, a.by); }
       else if (!this.session.shotPending && a.local) { this.anim = null; this.settle(); }
       else if (!m) this.anim = null;
@@ -431,6 +436,8 @@ export class Controller {
   }
 
   private refused = 0;
+  /** Quantas bolas já estão em cada caçapa: a próxima bate nelas. */
+  private cups = [0, 0, 0, 0, 0, 0];
 
   private finish(no: number, by: Side) {
     const m = this.session.state.value?.match;
@@ -473,7 +480,8 @@ export class Controller {
     this.sync();
     const v = this.view.value;
     if (this.anim) this.play(dt);
-    else if (v) this.idle(v, dt);
+    else sfx.roll(0);
+    if (this.anim) { /* a jogada já cuidou da cena */ } else if (v) this.idle(v, dt);
     else {
       this.stage.setCue({ x: 0, y: 0, dx: 1, dy: 0, el: 0, a: 0, b: 0, pull: 0, visible: false });
       if (!this.drag) this.stage.orbit.yaw += dt * 0.045;
@@ -557,7 +565,7 @@ export class Controller {
         this.pocket.value = a.pk;
         if (Math.abs(px - s.dx) + Math.abs(py - s.dy) > 1e-6 || this.guideDirty) {
           const c = Math.cos(s.el);
-          this.updateGuide(g, { dx: s.dx, dy: s.dy, speed: speedOf(Math.max(0.4, s.pw)), a: s.a, b: s.b, ce: c, se: Math.sqrt(1 - c * c) }, this.balls, false);
+          this.updateGuide(g, { dx: s.dx, dy: s.dy, speed: speedOf(Math.max(0.4, s.pw), Math.sin(s.el)), a: s.a, b: s.b, ce: c, se: Math.sqrt(1 - c * c) }, this.balls, false);
           this.guideDirty = false;
         }
       } else if (this.guideDirty || !active) { this.stage.setGuide(null); this.guideDirty = !active; }

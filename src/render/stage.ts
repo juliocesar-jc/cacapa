@@ -5,7 +5,8 @@ import { tableGeometry, type TableGeometry } from '../physics/table';
 import { ballTexture, blobTexture, caquinhoTexture, CLOTHS, wallTexture, woodTexture } from './textures';
 import { BACK, FRAME } from '../rules/cue';
 import { Cue, type CueStyle, type CueView } from './cue';
-import { CABINET, ROOM, stepLoose, type Loose, type Solid } from './loose';
+import type { Ear } from '../audio/sfx';
+import { CABINET, ROOM, stepLoose, type Loose, type Solid, type Surface } from './loose';
 import type { GuideView, Pt } from '../game/guide';
 import { addGlow, AimGuide, PULSE, type Glow } from './aimline';
 import { buildTable } from './table';
@@ -334,7 +335,7 @@ export class Stage {
   /* ---------------------------------------------------- bolas pelo chão */
 
   private loose: { b: Loose; mesh: THREE.Mesh }[] = [];
-  onFloorHit: (speed: number, x: number) => void = () => {};
+  onFloorHit: (speed: number, x: number, y: number, on: Surface) => void = () => {};
 
   /** A bola pulou da mesa: vira um objeto solto, independente da partida. */
   release(id: number, vx: number, vy: number, vz: number) {
@@ -353,7 +354,7 @@ export class Stage {
     const { L, W, noseH } = this.g.spec;
     const solids: Solid[] = [{ x: 0, y: 0, hx: L / 2 + FRAME, hy: W / 2 + FRAME, top: noseH + 0.006 }, CABINET];
     this.loose = this.loose.filter(({ b, mesh }) => {
-      stepLoose(b, dt, solids, (v) => { if (v > 0.3) this.onFloorHit(v, b.x); });
+      stepLoose(b, dt, solids, (v, on) => { if (v > 0.3) this.onFloorHit(v, b.x, b.y, on); });
       P(b.x, b.y, b.z, mesh.position);
       const w = Math.hypot(b.wx, b.wy);
       if (w > 1e-3) mesh.quaternion.premultiply(this.dq.setFromAxisAngle(this.axis.set(b.wx / w, 0, -b.wy / w), w * dt));
@@ -542,6 +543,15 @@ export class Stage {
     this.scene.fog = this.camera.position.y > 2.2 ? null : (this.scene.fog ?? new THREE.Fog('#0d0906', 4.5, 9));
   }
   private offset: Pt | null = null;
+
+  private heard = new THREE.Vector3();
+  /** Lado (−1 a 1) e distância em metros de um ponto da mesa, para o som vir de lá. */
+  hear(x: number, y: number): Ear {
+    const v = P(x, y, 0, this.heard), d = this.camera.position.distanceTo(v);
+    v.applyMatrix4(this.camera.matrixWorldInverse);
+    // De cima a pessoa está "em cima" da mesa: abre o estéreo pelo quanto o ponto foge do centro.
+    return { pan: THREE.MathUtils.clamp((v.x / Math.max(0.6, d)) * 1.5, -0.85, 0.85), dist: this.camMode === 'topo' ? 1.9 : d };
+  }
 
   private spot = new THREE.Vector3();
   /** Onde uma bola aparece na tela (px da janela) e o raio dela em pixels. */

@@ -1,7 +1,13 @@
-/** Sons da mesa, sintetizados: nada para baixar e a intensidade segue a física. */
+/** Toca os sons da mesa: escolhe a batida certa, põe no lugar certo do salão e cuida do excesso. */
+import { bar, hall, rolling, strike, type Kind } from './synth';
+
+/** De onde vem o som: lado (−1 a 1) e distância até quem ouve, em metros. */
+export interface Ear { pan: number; dist: number }
+const HERE: Ear = { pan: 0, dist: 1.6 };
+
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
-let noise: AudioBuffer | null = null;
+let room: ConvolverNode | null = null;
 let volume = 0.8;
 
 export function audio(): AudioContext | null {
@@ -10,103 +16,124 @@ export function audio(): AudioContext | null {
     ctx = new AudioContext({ latencyHint: 'interactive' });
     master = ctx.createGain();
     master.gain.value = volume;
-    const comp = ctx.createDynamicsCompressor();
-    master.connect(comp).connect(ctx.destination);
-    noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-    const d = noise.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    // Só segura o pico da saída; o resto passa intacto, para a pancada continuar pancada.
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -8; lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = 0.002; lim.release.value = 0.09;
+    master.connect(lim).connect(ctx.destination);
+    room = ctx.createConvolver();
+    room.normalize = false;
+    const ir = ctx.createBuffer(2, Math.floor(ctx.sampleRate * 0.75), ctx.sampleRate);
+    for (const k of [0, 1] as const) ir.copyToChannel(hall(ctx.sampleRate, k), k);
+    room.buffer = ir;
+    room.connect(master);
   } catch { ctx = null; }
   return ctx;
 }
 /** Navegadores só liberam som depois de um gesto. */
-export function unlock() { void audio()?.resume(); }
+export function unlock() { void audio()?.resume(); warm(); }
 export function setSfxVolume(v: number) { volume = v; if (master && ctx) master.gain.setTargetAtTime(v, ctx.currentTime, 0.02); }
 
-const ready = () => (ctx && master && ctx.state === 'running' ? { c: ctx, m: master } : null);
+/* ---------------------------------------------------------------- acervo */
 
-function out(c: AudioContext, m: AudioNode, x: number, gain: number) {
-  const p = c.createStereoPanner(), g = c.createGain();
-  p.pan.value = Math.max(-0.8, Math.min(0.8, x / 1.8));
-  g.gain.value = gain;
-  g.connect(p).connect(m);
-  return g;
+/** Batidas prontas em algumas velocidades, com variações: duas iguais seguidas soam a máquina. */
+const LEVELS = [0.15, 0.5, 1.4, 3.6, 8], VARIANTS = 3;
+const made = new Map<string, AudioBuffer>();
+function load(c: AudioContext, key: string, make: () => Float32Array<ArrayBuffer>) {
+  let b = made.get(key);
+  if (!b) { const d = make(); b = c.createBuffer(1, d.length, c.sampleRate); b.copyToChannel(d, 0); made.set(key, b); }
+  return b;
+}
+const hitBuffer = (c: AudioContext, k: Kind, v: number, n: number) => {
+  let l = 0;
+  LEVELS.forEach((q, i) => { if (Math.abs(Math.log(q / v)) < Math.abs(Math.log(LEVELS[l] / v))) l = i; });
+  return load(c, `${k}/${l}/${n}`, () => strike(k, LEVELS[l], c.sampleRate, 11 + l * 37 + n * 101 + k.length * 7));
+};
+let warmed = false;
+/** Prepara o acervo aos poucos, para a primeira saída não engasgar. */
+function warm() {
+  if (warmed || !ctx) return;
+  warmed = true;
+  const c = ctx, jobs: (() => void)[] = [];
+  for (const k of ['bola', 'taco', 'tabela', 'copo', 'fundo', 'pouso'] as Kind[]) for (const v of LEVELS) for (let n = 0; n < VARIANTS; n++) jobs.push(() => { hitBuffer(c, k, v, n); });
+  const step = () => { const t = performance.now(); while (jobs.length && performance.now() - t < 5) jobs.pop()!(); if (jobs.length) setTimeout(step, 30); };
+  setTimeout(step, 200);
 }
 
-function burst(c: AudioContext, to: AudioNode, type: BiquadFilterType, f: number, q: number, peak: number, dur: number, at = c.currentTime) {
-  const s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain();
-  s.buffer = noise;
-  b.type = type;
-  b.frequency.value = f;
-  b.Q.value = q;
-  g.gain.setValueAtTime(peak, at);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  s.connect(b).connect(g).connect(to);
-  s.start(at, Math.random() * 0.8, dur + 0.02);
+/* ---------------------------------------------------------------- toque */
+
+let live = 0;
+const MAX_VOICES = 28;
+function play(kind: Kind, v: number, ear: Ear, gain: number, after = 0) {
+  const c = ctx;
+  if (!c || !master || !room || c.state !== 'running' || gain < 0.004) return;
+  // Na saída, dezenas de toques na mesma hora: os fracos somem debaixo dos fortes.
+  if (live >= MAX_VOICES || (live > 12 && gain < 0.05)) return;
+  const s = c.createBufferSource(), g = c.createGain(), p = c.createStereoPanner(), wet = c.createGain(), at = c.currentTime + Math.max(0, after);
+  s.buffer = hitBuffer(c, kind, v, Math.floor(Math.random() * VARIANTS));
+  s.playbackRate.value = 0.97 + Math.random() * 0.06;
+  const near = Math.min(1.25, 2.3 / (0.7 + ear.dist));
+  g.gain.value = Math.min(1, gain) * near;
+  p.pan.value = Math.max(-0.9, Math.min(0.9, ear.pan));
+  // Longe, o eco do salão pesa mais que o som direto.
+  wet.gain.value = 0.1 + Math.min(0.16, ear.dist * 0.045);
+  s.connect(g).connect(p).connect(master);
+  g.connect(wet).connect(room);
+  live++;
+  s.onended = () => { live--; g.disconnect(); p.disconnect(); wet.disconnect(); };
+  s.start(at);
 }
-function tone(c: AudioContext, to: AudioNode, f0: number, f1: number, peak: number, dur: number, type: OscillatorType = 'sine', at = c.currentTime) {
-  const o = c.createOscillator(), g = c.createGain();
-  o.type = type;
-  o.frequency.setValueAtTime(f0, at);
-  o.frequency.exponentialRampToValueAtTime(f1, at + dur);
-  g.gain.setValueAtTime(peak, at);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  o.connect(g).connect(to);
-  o.start(at);
-  o.stop(at + dur + 0.02);
-}
+
+let roll: { src: AudioBufferSourceNode; low: BiquadFilterNode; gain: GainNode; pan: StereoPannerNode } | null = null;
 
 export const sfx = {
-  click(speed: number, x: number) {
-    const r = ready();
-    if (!r) return;
-    const v = Math.min(1, Math.pow(speed / 5, 0.75));
-    if (v < 0.01) return;
-    const g = out(r.c, r.m, x, v * 0.9);
-    const f = 2500 + Math.random() * 350 + v * 500;
-    tone(r.c, g, f, f * 0.94, 0.55, 0.032);
-    tone(r.c, g, f * 2.31, f * 2.2, 0.22, 0.016);
-    burst(r.c, g, 'bandpass', 3800, 0.8, 0.5, 0.011);
+  click(speed: number, ear: Ear = HERE, after = 0) { if (speed > 0.02) play('bola', speed, ear, 0.95 * Math.pow(Math.min(1, speed / 6.5), 0.92), after); },
+  rail(speed: number, ear: Ear = HERE, after = 0) { if (speed > 0.05) play('tabela', speed, ear, 0.8 * Math.pow(Math.min(1, speed / 6), 0.95), after); },
+  cue(speed: number, ear: Ear = HERE) { play('taco', speed, ear, 0.14 + 0.72 * Math.pow(Math.min(1, speed / 8), 0.85)); },
+  land(speed: number, ear: Ear = HERE, after = 0) { play('pouso', speed, ear, 0.75 * Math.min(1, speed / 3), after); },
+  /** Batida no couro da caçapa. */
+  liner(speed: number, ear: Ear = HERE) { play('copo', speed, ear, 0.25 + 0.6 * Math.min(1, speed / 4)); },
+  /** Chegou ao fundo; se já havia bola ali, elas se tocam. */
+  cup(others: number, ear: Ear = HERE) {
+    play('fundo', 1.4, ear, 0.55);
+    for (let i = 0; i < Math.min(2, others); i++) play('bola', 0.6, ear, 0.2 - i * 0.07, 0.022 + i * 0.075 + Math.random() * 0.02);
   },
-  rail(speed: number, x: number) {
-    const r = ready();
-    if (!r) return;
-    const v = Math.min(1, speed / 5);
-    if (v < 0.015) return;
-    const g = out(r.c, r.m, x, v * 0.85);
-    tone(r.c, g, 165, 72, 0.7, 0.1);
-    burst(r.c, g, 'lowpass', 620, 0.7, 0.5, 0.07);
+  /** Bola solta pela sala. */
+  floor(speed: number, ear: Ear = HERE, on: 'piso' | 'madeira' | 'parede' = 'piso') { play(on, speed, ear, 0.75 * Math.pow(Math.min(1, speed / 5), 0.9)); },
+  /** Som contínuo do pano, com a soma das bolas em movimento (m/s). Chamar a cada quadro; 0 silencia. */
+  roll(speed: number, ear: Ear = HERE) {
+    const c = ctx;
+    if (!c || !master || c.state !== 'running') return;
+    if (!roll) {
+      if (speed <= 0) return;
+      const src = c.createBufferSource(), low = c.createBiquadFilter(), gain = c.createGain(), pan = c.createStereoPanner();
+      src.buffer = load(c, 'pano', () => rolling(c.sampleRate));
+      src.loop = true;
+      low.type = 'lowpass';
+      gain.gain.value = 0;
+      src.connect(low).connect(gain).connect(pan).connect(master);
+      src.start();
+      roll = { src, low, gain, pan };
+    }
+    const t = c.currentTime, k = Math.min(1, speed / 9);
+    roll.gain.gain.setTargetAtTime(speed > 0.02 ? 0.02 + 0.11 * Math.sqrt(k) : 0, t, 0.06);
+    roll.low.frequency.setTargetAtTime(260 + 900 * k, t, 0.08);
+    roll.src.playbackRate.setTargetAtTime(0.75 + 0.7 * k, t, 0.1);
+    roll.pan.pan.setTargetAtTime(Math.max(-0.7, Math.min(0.7, ear.pan)), t, 0.1);
   },
-  pocket(speed: number, x: number) {
-    const r = ready();
-    if (!r) return;
-    const g = out(r.c, r.m, x, 0.75), t = r.c.currentTime;
-    burst(r.c, g, 'lowpass', 900, 0.8, 0.35 + Math.min(0.5, speed / 6), 0.09);
-    tone(r.c, g, 130, 58, 0.55, 0.16, 'sine', t + 0.07);
-    burst(r.c, g, 'lowpass', 420, 1, 0.5, 0.16, t + 0.08);
-    for (let i = 0; i < 3; i++) burst(r.c, g, 'bandpass', 1500 + i * 300, 3, 0.1, 0.02, t + 0.2 + i * 0.055);
-  },
-  cue(speed: number, x: number) {
-    const r = ready();
-    if (!r) return;
-    const v = 0.2 + Math.min(0.8, speed / 7);
-    const g = out(r.c, r.m, x, v);
-    tone(r.c, g, 820, 430, 0.5, 0.045, 'triangle');
-    burst(r.c, g, 'bandpass', 1700, 0.9, 0.5, 0.022);
-  },
-  land(speed: number, x: number) {
-    const r = ready();
-    if (r) tone(r.c, out(r.c, r.m, x, Math.min(0.6, speed / 3)), 210, 80, 0.7, 0.07);
-  },
-  /** Bola dura no piso ou na parede. */
-  floor(speed: number, x: number) {
-    const r = ready();
-    if (r) tone(r.c, out(r.c, r.m, x, Math.min(0.5, speed / 7)), 900, 320, 0.6, 0.05);
-  },
-  ui(kind: 'turn' | 'foul' | 'win' | 'tick' | 'msg') {
-    const r = ready();
-    if (!r) return;
-    const g = out(r.c, r.m, 0, 0.28), t = r.c.currentTime;
-    const seq = { turn: [523, 784], foul: [247, 196], win: [523, 659, 784, 1047], tick: [1200], msg: [880] }[kind];
-    seq.forEach((f, i) => tone(r.c, g, f, f * 0.995, 0.5, kind === 'tick' ? 0.04 : 0.24, kind === 'foul' ? 'triangle' : 'sine', t + i * 0.11));
+  ui(kind: 'turn' | 'foul' | 'win' | 'tick' | 'msg' | 'pop' | 'star') {
+    const c = ctx;
+    if (!c || !master || !room || c.state !== 'running') return;
+    const [notes, gap, decay, gain] = {
+      turn: [[587, 880], 0.1, 0.16, 0.3], foul: [[233, 196], 0.14, 0.2, 0.34], win: [[523, 659, 784, 1047], 0.1, 0.26, 0.34],
+      tick: [[1175], 0, 0.03, 0.22], msg: [[988], 0, 0.09, 0.2], pop: [[740], 0, 0.05, 0.2], star: [[784, 1175], 0.07, 0.2, 0.32],
+    }[kind] as [number[], number, number, number];
+    notes.forEach((hz, i) => {
+      const s = c.createBufferSource(), g = c.createGain(), w = c.createGain();
+      s.buffer = load(c, `nota/${hz}/${decay}`, () => bar(c.sampleRate, hz, decay));
+      g.gain.value = gain; w.gain.value = 0.12;
+      s.connect(g).connect(master!); g.connect(w).connect(room!);
+      s.onended = () => { g.disconnect(); w.disconnect(); };
+      s.start(c.currentTime + i * gap);
+    });
   },
 };
