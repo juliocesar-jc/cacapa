@@ -4,6 +4,15 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Sinuca 3D multiplayer P2P no navegador, com rádio compartilhada.",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://jogacacapa.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/juliocesar-jc/cacapa.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
