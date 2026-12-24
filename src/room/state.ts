@@ -92,6 +92,8 @@ export interface RoomState {
   radio: Radio;
   chat: Chat[];
   seq: number;
+  /** Removidos pelo anfitrião: não voltam com a mesma identidade. */
+  banned: string[];
 }
 
 export type Intent =
@@ -142,7 +144,7 @@ export function newRoom(code: string, host: string, now: number): RoomState {
   void now;
   return {
     code, epoch: 1, rev: 1, host, config: { ...DEFAULT_CONFIG }, members: [], seats: [null, null], queue: [], phase: 'lobby',
-    match: null, result: null, nextAt: null, rematch: [], radio: { queue: [], current: null, startedAt: 0, pausedAt: null }, chat: [], seq: 1,
+    match: null, result: null, nextAt: null, rematch: [], radio: { queue: [], current: null, startedAt: 0, pausedAt: null }, chat: [], seq: 1, banned: [],
   };
 }
 
@@ -299,6 +301,7 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
         if (!me.online) { me.online = true; me.lostAt = null; me.auto = null; say(s, `${nick} voltou`, now); }
         return null;
       }
+      if (s.banned.includes(from)) return 'o anfitrião removeu você desta mesa';
       if (s.members.filter((q) => !q.bot).length >= 16) return 'sala cheia';
       s.members.push({ id: from, nick, hue, joined: now, online: true, lostAt: null });
       if (s.phase === 'lobby') {
@@ -313,6 +316,7 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       return null;
     case 'kick':
       if (from !== s.host || i.id === from) return 'só o anfitrião pode remover';
+      if (!member(s, i.id)?.bot) s.banned = [...s.banned.filter((q) => q !== i.id), i.id].slice(-50);
       removeMember(s, i.id, now, 'foi removido');
       return null;
     case 'host': {
@@ -474,6 +478,7 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
     case 'chat': {
       const text = clean(i.text, 240);
       if (!text) return null;
+      if (!me!.bot && s.chat.filter((q) => q.by === from && !q.sys && now - q.at < 8000).length >= 6) return 'calma: espere um pouco para mandar outra mensagem';
       s.chat.push({ id: uid(s), by: from, nick: me!.nick, hue: me!.hue, text, at: now });
       if (s.chat.length > 60) s.chat.splice(0, s.chat.length - 60);
       return null;
@@ -565,11 +570,14 @@ function radio(s: RoomState, from: string, op: RadioOp, now: number): string | n
       return null;
     }
     case 'skip':
-    case 'ended':
       if (r.current?.id === op.id) next();
       return null;
+    case 'ended':
+      // Só acaba quem chegou ao fim: um aviso falso não pode pular a música.
+      if (r.current?.id === op.id && (from === s.host || (r.current.dur > 0 && (r.pausedAt ?? now) - r.startedAt > r.current.dur * 1000 - 6000))) next();
+      return null;
     case 'error':
-      if (r.current?.id === op.id) {
+      if (r.current?.id === op.id && (s.config.radio === 'todos' || from === s.host || r.current.from === from)) {
         say(s, `Vídeo indisponível fora do YouTube, pulando: ${r.current.title || r.current.vid}`, now);
         next();
       }
@@ -581,7 +589,7 @@ function radio(s: RoomState, from: string, op: RadioOp, now: number): string | n
       return null;
     case 'seek':
       if (r.current?.id !== op.id || !Number.isFinite(op.pos)) return null;
-      r.startedAt = (r.pausedAt ?? now) - Math.max(0, op.pos) * 1000;
+      r.startedAt = (r.pausedAt ?? now) - Math.max(0, Math.min(op.pos, r.current.dur || 86400)) * 1000;
       return null;
     case 'info': {
       const t = r.current?.id === op.id ? r.current : r.queue.find((q) => q.id === op.id);

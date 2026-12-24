@@ -95,6 +95,7 @@ export class MqttLite {
         mul *= 128;
         if (!(x & 128)) { ok = true; break; }
       }
+      if (len > 300000) { this.buf = new Uint8Array(0); return this.ws?.close(); }
       if (!ok || b.length < p + len) break;
       this.handle(b[o] >> 4, b[o] & 15, b.subarray(p, p + len));
       o = p + len;

@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals';
+import { createIdentity, loadIdentity, type Identity, type StoredKey } from '../net/keys';
 
 export interface Profile { nick: string; hue: number; avatar: string }
 
@@ -23,9 +24,11 @@ export interface Settings {
   sensitivity: number;
   hints: boolean;
   cloth: 'verde' | 'azul' | 'vinho';
+  /** Não abre canal direto: os outros não veem meu IP, mas a mesa fica mais lenta. */
+  hideIp: boolean;
 }
 export const settings = signal<Settings>(read('cacapa.ajustes', {
-  sfx: 0.8, music: 0.55, speaker: true, radioOn: true, quality: 'auto', shotCam: 'segue', sensitivity: 1, hints: true, cloth: 'verde',
+  sfx: 0.8, music: 0.55, speaker: true, radioOn: true, quality: 'auto', shotCam: 'segue', sensitivity: 1, hints: true, cloth: 'verde', hideIp: false,
 }));
 export function saveSettings(p: Partial<Settings>) {
   settings.value = { ...settings.value, ...p };
@@ -40,13 +43,11 @@ export function addRecent(r: Recent) {
   write('cacapa.musicas', { list: recents.value });
 }
 
-const token = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => (b % 36).toString(36)).join('');
-
 /**
  * Identidade estável por navegador, para reconhecer quem volta depois de cair.
  * Uma segunda aba do mesmo navegador recebe outra identidade (Web Locks detecta).
  */
-export async function identity(): Promise<string> {
+export async function identity(): Promise<Identity> {
   const hold = (id: string) => new Promise<boolean>((res) => {
     if (!navigator.locks) return res(true);
     void navigator.locks.request('cacapa-id-' + id, { ifAvailable: true }, (l) => {
@@ -54,23 +55,28 @@ export async function identity(): Promise<string> {
       return l ? new Promise<void>(() => { /* segura até a aba fechar */ }) : undefined;
     });
   });
+  // Sem criptografia (http fora do localhost) só dá para jogar contra o bot: um id qualquer serve.
+  if (!globalThis.crypto?.subtle) return { id: 'local', pub: '', key: null as unknown as CryptoKey };
   try {
-    const use = (id: string) => { sessionStorage.setItem('cacapa.id', id); return id; };
-    const tab = sessionStorage.getItem('cacapa.id');
+    const list = JSON.parse(localStorage.getItem('cacapa.chaves') ?? '[]') as StoredKey[];
+    const pool = Array.isArray(list) ? list.filter((x) => typeof x?.id === 'string' && x.jwk) : [];
+    const use = async (k: StoredKey) => { const who = await loadIdentity(k); sessionStorage.setItem('cacapa.id', k.id); return who; };
+    const tab = pool.find((k) => k.id === sessionStorage.getItem('cacapa.id'));
     // Ao recarregar, a trava da página anterior pode levar um instante para soltar.
     for (let i = 0; tab && i < 4; i++) {
-      if (await hold(tab)) return tab;
+      if (await hold(tab.id)) return await use(tab);
       await new Promise((r) => setTimeout(r, 120));
     }
     // Aba nova: a primeira identidade deste navegador que nenhuma outra aba esteja usando.
-    const pool = (JSON.parse(localStorage.getItem('cacapa.ids') ?? '[]') as string[]).filter((x) => /^p[0-9a-z]{15}$/.test(x));
-    for (const id of pool) if (await hold(id)) return use(id);
-    const id = 'p' + token(15);
-    localStorage.setItem('cacapa.ids', JSON.stringify([...pool, id].slice(0, 8)));
-    await hold(id);
-    return use(id);
+    for (const k of pool) if (await hold(k.id)) return await use(k);
+    const { who, stored } = await createIdentity();
+    localStorage.setItem('cacapa.chaves', JSON.stringify([...pool, stored].slice(-8)));
+    localStorage.removeItem('cacapa.ids');
+    await hold(who.id);
+    sessionStorage.setItem('cacapa.id', who.id);
+    return who;
   } catch {
-    return 'p' + token(15);
+    return (await createIdentity()).who;
   }
 }
 

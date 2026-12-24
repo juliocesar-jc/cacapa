@@ -8,6 +8,8 @@ import { startTicker } from '../net/ticker';
 import type { Option, ShotInput, Side } from '../rules';
 import { BotDriver } from '../ai/driver';
 import { BotTalk } from '../ai/talk';
+import { cleanAim, cleanIntent, cleanState } from './guard';
+import { Bucket, type Identity } from '../net/keys';
 import { isPhoto, profile } from './profile';
 import { member, newer, newRoom, presence, reduce, sideOf, successors, tick, type Intent, type RoomState } from './state';
 
@@ -25,7 +27,7 @@ export const makeCode = () => {
 };
 export const cleanCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
 
-export interface SessionOptions { code: string; id: string; creator: boolean; online: boolean; localOnly?: boolean; noRtc?: boolean }
+export interface SessionOptions { code: string; who: Identity; creator: boolean; online: boolean; localOnly?: boolean; noRtc?: boolean }
 
 export class Session {
   readonly state = signal<RoomState | null>(null);
@@ -61,7 +63,7 @@ export class Session {
 
   constructor(private o: SessionOptions) {
     this.code = o.code;
-    this.id = o.id;
+    this.id = o.who.id;
     this.saved = this.load();
     this.stopTick = startTicker(250, () => this.tick());
     addEventListener('pagehide', this.bye);
@@ -78,7 +80,7 @@ export class Session {
     if (this.mesh) return;
     this.online.value = true;
     this.netAt = Date.now();
-    this.mesh = new Mesh(this.code, this.id, {
+    this.mesh = new Mesh(this.code, this.o.who, {
       message: (p, m) => this.receive(p, m),
       peers: () => this.peersChanged(),
       status: () => {
@@ -107,8 +109,9 @@ export class Session {
       }
       const v = localStorage.getItem(saveKey(this.code));
       if (!v) return null;
-      const { s, off } = JSON.parse(v) as { s: RoomState; off: number };
-      this.offset = off;
+      const { s: raw, off } = JSON.parse(v) as { s: unknown; off: number };
+      const s = cleanState(raw, this.code);
+      if (s) this.offset = Number.isFinite(off) ? off : 0;
       return s;
     } catch { return null; }
   }
@@ -271,10 +274,46 @@ export class Session {
 
   private checkPresence() { this.mutate((d) => presence(d, this.onlineUsers(), this.now())); }
 
+  /**
+   * Posso acreditar neste estado? O anfitrião manda. Outra pessoa só assume se ele sumiu,
+   * se ele mesmo já a reconhece ou, quando o anfitrião sou eu, se ninguém antes dela na
+   * linha de sucessão continua me seguindo.
+   */
+  private trusted(p: Peer, r: RoomState): boolean {
+    const s = this.state.value;
+    if (!s) return r.host === p.user || !!member(r, p.user);
+    if (p.user === s.host) return true;
+    if (r.epoch > s.epoch + 1000) return false;
+    if (this.isHost) {
+      if (r.host !== p.user) return false;
+      const line = successors(s), at = line.indexOf(p.user);
+      return !line.some((id, k) => id !== p.user && (at < 0 || k < at) && this.mesh?.byUser(id)?.host === this.id);
+    }
+    const h = this.mesh?.byUser(s.host);
+    // Sem anfitrião por perto, outro participante pode repassar a cópia dele.
+    if (!h) return r.host === p.user || r.host === s.host;
+    return r.host === p.user && h.host === p.user;
+  }
+
+  private rates = new Map<string, Bucket>();
+  private busy(user: string) {
+    let b = this.rates.get(user);
+    if (!b) {
+      if (this.rates.size > 200) this.rates.clear();
+      this.rates.set(user, (b = new Bucket(45, 6)));
+    }
+    return !b.take(Date.now());
+  }
+
   private receive(p: Peer, m: Msg) {
     const s = this.state.value;
+    if (s?.banned.includes(p.user)) {
+      if (this.isHost && m.k === 'want') this.mesh!.send({ k: 'kicked', id: p.user }, { to: p.peer });
+      return;
+    }
     switch (m.k) {
       case 'hb': {
+        p.host = typeof m.h === 'string' ? m.h : undefined;
         if (!s) { this.want(); return; }
         const same = m.e === s.epoch && m.r === s.rev && m.h === s.host;
         if (same) return;
@@ -291,40 +330,41 @@ export class Session {
         return;
       }
       case 'state': {
-        const r = m.s as RoomState;
-        if (!r || r.code !== this.code || typeof r.epoch !== 'number' || !Array.isArray(r.members)) return;
-        if (!this.rtts.length && r.host !== this.id) this.offset = (m.now as number) - Date.now();
+        const r = cleanState(m.s, this.code);
+        if (!r || !this.trusted(p, r)) return;
+        if (!this.rtts.length && r.host === p.user && Number.isFinite(m.now)) this.offset = (m.now as number) - Date.now();
         if (s && this.isHost && !newer(r, s)) { if (r.host !== this.id) this.publish(p.peer); return; }
         this.adopt(r);
         return;
       }
       case 'int': {
-        const iid = m.iid as string;
-        if (!this.isHost) return;
+        if (!this.isHost || typeof m.iid !== 'string' || m.iid.length > 40) return;
+        const iid = `${p.user}/${m.iid}`;
         if (!this.done.has(iid)) {
-          const i = m.i as Intent;
-          const err = this.mutate((d) => {
+          if (this.busy(p.user)) return;
+          const i = cleanIntent(m.i);
+          const err = !i ? 'pedido inválido' : this.mutate((d) => {
             // Quem manda intenção está presente, mesmo que o aviso de queda tenha chegado antes.
             presence(d, this.onlineUsers(), this.now());
             return reduce(d, p.user, i, this.now(), Math.random);
           });
           this.done.set(iid, err);
           if (this.done.size > 400) this.done.delete(this.done.keys().next().value!);
-          if (!err && i.t === 'kick') this.mesh!.send({ k: 'kicked', id: i.id });
+          if (!err && i?.t === 'kick') this.mesh!.send({ k: 'kicked', id: i.id });
         }
-        this.mesh!.send({ k: 'ack', iid, err: this.done.get(iid) }, { to: p.peer });
+        this.mesh!.send({ k: 'ack', iid: m.iid, err: this.done.get(iid) }, { to: p.peer });
         return;
       }
       case 'ack':
-        if (this.outbox.delete(m.iid as string) && m.err) this.onError(m.err as string);
+        if (p.user === s?.host && this.outbox.delete(m.iid as string) && typeof m.err === 'string') this.onError(m.err.slice(0, 120));
         return;
       case 'prof':
-        if (isPhoto(m.avatar)) this.photos.value = { ...this.photos.value, [p.user]: m.avatar };
+        if (isPhoto(m.avatar) && (p.user in this.photos.value || Object.keys(this.photos.value).length < 60)) this.photos.value = { ...this.photos.value, [p.user]: m.avatar };
         return;
       case 'aim': {
         const g = s?.match;
-        const a = m.a as Aim;
-        if (!g || !a || ![a.dx, a.dy, a.a, a.b, a.el, a.pw].every(Number.isFinite)) return;
+        const a = cleanAim(m.a);
+        if (!g || !a) return;
         const turn = g.players[g.game.pending?.who ?? g.game.turn];
         if (p.user === turn || p.user === s!.host) this.aim = { aim: a, at: Date.now() };
         return;
@@ -334,6 +374,7 @@ export class Session {
         return;
       case 'pong': {
         const rtt = Date.now() - (m.t as number);
+        if (!(rtt >= 0 && rtt < 60000) || !Number.isFinite(m.now)) return;
         p.rtt = p.rtt ? p.rtt * 0.7 + rtt * 0.3 : rtt;
         if (s && p.user === s.host && !this.isHost) {
           this.rtts.push({ rtt, off: (m.now as number) + rtt / 2 - Date.now() });

@@ -7,7 +7,11 @@
  * 2. Jogo: assim que dois pares se veem, abrem um canal WebRTC direto.
  * 3. Contingência: se o NAT impedir a conexão direta, ou enquanto ela é refeita, as mensagens
  *    continuam pelo encontro cifrado. Uma sinuca precisa de poucos dados: a partida não para.
+ *
+ * Confiança: ter o link dá direito a entrar, não a falar pelos outros. O que passa pelo encontro
+ * vai assinado e numerado; o canal direto nasce de uma oferta assinada e só aceita seu dono.
  */
+import { Bucket, Replay, sign, Verifier, type Identity } from './keys';
 import { MqttLite } from './mqtt';
 import { startTicker } from './ticker';
 
@@ -28,7 +32,13 @@ export const BEAT_MS = 2000;
 export const PEER_TIMEOUT = 9000;
 const RELAY_BEAT_LINKED = 8000;
 
-interface Envelope { f: string; u: string; to?: string; m: string; d: Msg }
+/** f = par (id do jogador + aba), u = jogador, n = número da mensagem. */
+interface Envelope { f: string; u: string; to?: string; n: number; d: Msg }
+/** O que vai cifrado no encontro: o envelope em texto, a chave pública e a assinatura. */
+interface Sealed { e: string; k: string; s: string }
+
+const MAX_PEERS = 32;
+const MAX_BYTES = 262144;
 export type Msg = { k: string; [x: string]: unknown };
 
 interface Link {
@@ -36,7 +46,7 @@ interface Link {
   ice: RTCIceCandidateInit[]; ready: boolean; born: number; badSince: number;
 }
 
-export interface Peer { peer: string; user: string; seen: number; link: Link | null; retryAt: number; fails: number; rtt: number; early: { sid: string; c: RTCIceCandidateInit }[] }
+export interface Peer { peer: string; user: string; seen: number; link: Link | null; retryAt: number; fails: number; rtt: number; early: { sid: string; c: RTCIceCandidateInit }[]; rate: Bucket; /** Anfitrião que este par reconhece, segundo o último batimento. */ host?: string }
 
 export interface MeshEvents {
   message(from: Peer, msg: Msg): void;
@@ -50,12 +60,16 @@ export interface MeshEvents {
 const rid = (n = 12) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => (b % 36).toString(36)).join('');
 
 export class Mesh {
-  readonly me = rid(14);
+  readonly me: string;
+  readonly user: string;
   readonly peers = new Map<string, Peer>();
   private brokers: MqttLite[] = [];
   private local: BroadcastChannel | null = null;
   private key!: CryptoKey;
-  private seen = new Map<string, number>();
+  private topic = '';
+  private n = 0;
+  private seen = new Map<string, Replay>();
+  private verifier = new Verifier();
   /** Quem se despediu: uma mensagem atrasada por outro broker não pode ressuscitá-lo. */
   private gone = new Set<string>();
   private stopTick: (() => void) | null = null;
@@ -63,10 +77,13 @@ export class Mesh {
   private closed = false;
   private wake = () => { for (const b of this.brokers) b.poke(); this.beat(true); };
 
-  constructor(private code: string, readonly user: string, private on: MeshEvents, private opts: { localOnly?: boolean; noRtc?: boolean } = {}) {}
+  constructor(private code: string, private who: Identity, private on: MeshEvents, private opts: { localOnly?: boolean; noRtc?: boolean } = {}) {
+    this.user = who.id;
+    this.me = `${who.id}.${rid(14)}`;
+  }
 
   async start() {
-    const raw = new TextEncoder().encode('cacapa/v1/' + this.code);
+    const raw = new TextEncoder().encode('cacapa/v2/' + this.code);
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
     const base = await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveKey']);
     this.key = await crypto.subtle.deriveKey(
@@ -74,7 +91,7 @@ export class Mesh {
       base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
     );
     if (this.closed) return;
-    const topic = 'cacapa/1/' + Array.from(digest.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+    const topic = this.topic = 'cacapa/2/' + Array.from(digest.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
     if ('BroadcastChannel' in globalThis) {
       this.local = new BroadcastChannel(topic);
       this.local.onmessage = (e) => this.receive(new Uint8Array(e.data as ArrayBuffer));
@@ -107,7 +124,7 @@ export class Mesh {
 
   send(msg: Msg, o: { to?: string; fast?: boolean; relay?: boolean } = {}) {
     if (this.closed) return;
-    const env: Envelope = { f: this.me, u: this.user, m: rid(10), d: msg };
+    const env: Envelope = { f: this.me, u: this.user, n: ++this.n, d: msg };
     const targets = o.to ? [this.peers.get(o.to)].filter((p): p is Peer => !!p) : [...this.peers.values()];
     const text = JSON.stringify(env);
     const missing: string[] = [];
@@ -126,8 +143,10 @@ export class Mesh {
 
   private async publish(env: Envelope) {
     if (!this.key) return;
+    const e = JSON.stringify(env);
+    const sealed: Sealed = { e, k: this.who.pub, s: await sign(this.who, this.topic + e) };
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, new TextEncoder().encode(JSON.stringify(env))));
+    const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, new TextEncoder().encode(JSON.stringify(sealed))));
     const out = new Uint8Array(12 + body.length);
     out.set(iv);
     out.set(body, 12);
@@ -136,18 +155,29 @@ export class Mesh {
   }
 
   private async receive(data: Uint8Array) {
-    if (data.length < 29 || this.closed) return;
+    if (data.length < 29 || data.length > MAX_BYTES || this.closed) return;
     try {
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, this.key, data.slice(12));
-      this.accept(JSON.parse(new TextDecoder().decode(plain)) as Envelope);
+      const { e, k, s } = JSON.parse(new TextDecoder().decode(plain)) as Sealed;
+      if (typeof e !== 'string') return;
+      const id = await this.verifier.check(k, s, this.topic + e);
+      const env = JSON.parse(e) as Envelope;
+      // O par carrega o id de quem assinou: ninguém registra o par de outra pessoa.
+      if (!id || env.u !== id || typeof env.f !== 'string' || !env.f.startsWith(id + '.') || env.f.length > 60) return;
+      this.accept(env);
     } catch { /* lixo no tópico público ou chave errada */ }
   }
 
   private accept(env: Envelope) {
     if (this.closed || env.f === this.me || this.gone.has(env.f) || (env.to && env.to !== this.me)) return;
-    if (this.seen.has(env.m)) return;
+    if (!env.d || typeof env.d.k !== 'string') return;
+    let win = this.seen.get(env.f);
+    if (!win) {
+      if (this.seen.size > 500) this.seen.delete(this.seen.keys().next().value!);
+      this.seen.set(env.f, (win = new Replay()));
+    }
+    if (!win.fresh(env.n)) return;
     const now = Date.now();
-    this.seen.set(env.m, now);
     let p = this.peers.get(env.f);
     if (env.d.k === 'bye') {
       this.gone.add(env.f);
@@ -157,9 +187,11 @@ export class Mesh {
     }
     const isNew = !p;
     if (!p) {
-      p = { peer: env.f, user: env.u, seen: now, link: null, retryAt: 0, fails: 0, rtt: 0, early: [] };
+      if (this.peers.size >= MAX_PEERS) return;
+      p = { peer: env.f, user: env.u, seen: now, link: null, retryAt: 0, fails: 0, rtt: 0, early: [], rate: new Bucket(240, 60) };
       this.peers.set(env.f, p);
     }
+    if (!p.rate.take(now)) return;
     p.seen = now;
     if (env.d.k === 'sig') { void this.signal(p, env.d); }
     else this.on.message(p, env.d);
@@ -186,7 +218,6 @@ export class Mesh {
       const allDirect = this.peers.size > 0 && [...this.peers.values()].every((p) => p.link?.ready);
       this.beat(!allDirect || now - this.lastRelayBeat > RELAY_BEAT_LINKED);
       for (const b of this.brokers) b.tick();
-      for (const [m, t] of this.seen) if (now - t > 60000) this.seen.delete(m);
     }
     for (const p of [...this.peers.values()]) {
       if (now - p.seen > PEER_TIMEOUT) { this.drop(p.peer); continue; }
@@ -253,7 +284,12 @@ export class Mesh {
     };
     ch.onclose = () => { if (p.link === l && !this.closed) this.failLink(p); };
     ch.onmessage = (e) => {
-      try { this.accept(JSON.parse(e.data as string) as Envelope); } catch { /* ignora */ }
+      if (typeof e.data !== 'string' || e.data.length > MAX_BYTES) return;
+      try {
+        const env = JSON.parse(e.data) as Envelope;
+        // O canal foi aberto por uma oferta assinada: só o dono fala por ele.
+        if (env.f === p.peer && env.u === p.user) this.accept(env);
+      } catch { /* ignora */ }
     };
   }
 
@@ -284,7 +320,7 @@ export class Mesh {
       } else if (d.ice && l?.sid === sid) {
         const c = d.ice as RTCIceCandidateInit;
         if (l.pc.remoteDescription) await l.pc.addIceCandidate(c);
-        else l.ice.push(c);
+        else if (l.ice.length < 60) l.ice.push(c);
       } else if (d.ice && p.early.length < 60) p.early.push({ sid, c: d.ice as RTCIceCandidateInit }); // chegou antes da oferta
     } catch { /* tentativa vencida; o tempo limite recomeça */ }
   }
@@ -310,7 +346,7 @@ export class Mesh {
 
   close(leave: boolean) {
     if (this.closed) return;
-    const env: Envelope = { f: this.me, u: this.user, m: rid(10), d: { k: 'bye', leave } };
+    const env: Envelope = { f: this.me, u: this.user, n: ++this.n, d: { k: 'bye', leave } };
     const text = JSON.stringify(env);
     for (const p of this.peers.values()) if (p.link?.rel?.readyState === 'open') { try { p.link.rel.send(text); } catch { /* já caiu */ } }
     void this.publish(env).finally(() => {

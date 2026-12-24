@@ -256,6 +256,9 @@ function SettingsDialog({ s, onClose }: { s: Session; onClose: () => void }) {
       </dl>
       <SliderRow label="Sensibilidade da mira" value={v.sensitivity} min={0.3} max={2} step={0.05} format={percent} onInput={(sensitivity) => saveSettings({ sensitivity })}>Sensibilidade da mira</SliderRow>
       <Check checked={v.hints} onChange={(hints) => saveSettings({ hints })}>Mostrar dicas na mesa</Check>
+      <h3>Privacidade</h3>
+      <Check checked={v.hideIp} onChange={(hideIp) => { saveSettings({ hideIp }); if (s.online.value) toast('Vale a partir da próxima vez que você entrar numa mesa.'); }}>Esconder meu IP dos outros jogadores</Check>
+      <p class="hint">A conexão direta é mais rápida, mas revela seu IP a quem está na mesa. Escondido, tudo passa pelos servidores de encontro, cifrado e com mais atraso.</p>
     </Dialog>
   );
 }

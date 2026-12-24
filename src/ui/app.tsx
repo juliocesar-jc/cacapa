@@ -32,8 +32,8 @@ export async function enter(code: string, o: { creator: boolean; online: boolean
   if (entering || session.value) return;
   entering = true;
   try {
-    const id = await identity();
-    const s = new Session({ code, id, creator: o.creator, online: o.online, localOnly: net === 'local', noRtc: net === 'relay' });
+    const who = await identity(), id = who.id;
+    const s = new Session({ code, who, creator: o.creator, online: o.online, localOnly: net === 'local', noRtc: net === 'relay' || settings.value.hideIp });
     s.onError = (t) => toast(t, 'foul');
     s.photos.value = { [id]: profile.value.avatar };
     try { sessionStorage.setItem('cacapa.dentro', JSON.stringify({ code, online: o.online })); } catch { /* modo privado */ }
