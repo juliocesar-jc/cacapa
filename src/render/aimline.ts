@@ -1,53 +1,66 @@
 /**
- * Linhas de mira. Cada traço é uma fita deitada no pano com largura constante na tela:
- * núcleo nítido, halo suave, pontas que se dissolvem e um brilho que corre no sentido do jogo.
+ * Mira no pano, no estilo da sinuca do GTA 6: faixas translúcidas com 0,6 da largura da bola e duas
+ * bordas claras, anéis do tamanho da bola nos contatos e um contorno que pulsa na bola visada.
+ * Medidas em diâmetros (D), tiradas de quadros do jogo; o desenho e o código são próprios.
  */
 import * as THREE from 'three';
+import type { Band, Fade, Pt } from '../game/guide';
 
-export interface Pt { x: number; y: number }
+/** Branco levemente quente. */
+const WARM = '#fff8ea';
+const HALF = 0.3, EDGE = 0.055, RING = 0.095, FAN = Math.tan((12 * Math.PI) / 180), MARGIN = 0.16;
+/** Período do pulso da bola visada, em segundos. */
+export const PULSE = 1.25;
+const RINGS = 8;
 
-const VERT = /* glsl */ `
-  attribute vec2 side;
-  attribute float along;
-  uniform float px, view, taper, len;
-  varying float v, s;
-  void main() {
-    v = side.x == 0.0 && side.y == 0.0 ? 0.0 : sign(uv.x);
-    s = along;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    // Meia largura em metros para dar "px" pixels nesta distância.
-    float w = px * -mv.z * 2.0 / (projectionMatrix[1][1] * view);
-    w *= mix(1.0, 0.35, taper * smoothstep(0.0, 1.0, along / max(len, 1e-4)));
-    vec3 p = position + vec3(side.x, 0.0, -side.y) * w;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-  }`;
+/** Mistura meio aditiva: a cor do pano aparece por baixo e a faixa parece luz, não tinta. */
+const blend = {
+  transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+  blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation,
+  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+} as const;
+const END = /* glsl */ `
+  gl_FragColor = vec4(color, 1.0);
+  #include <colorspace_fragment>
+  a *= opacity;
+  gl_FragColor = vec4(gl_FragColor.rgb * a, a * 0.72);`;
 
-const FRAG = /* glsl */ `
-  uniform vec3 color;
-  uniform float opacity, len, head, tail, dash, time;
-  varying float v, s;
-  void main() {
-    float d = abs(v);
-    float core = 1.0 - smoothstep(0.20, 0.34, d);
-    float halo = exp(-d * d * 6.0) * (1.0 - smoothstep(0.7, 1.0, d)) * 0.30;
-    float a = smoothstep(0.0, head, s) * (1.0 - smoothstep(len - tail, len, s));
-    if (dash > 0.0) { float k = abs(fract(s / dash) - 0.5); a *= smoothstep(0.30, 0.22, k); }
-    // Pulso que percorre a linha, bem discreto.
-    float f = fract((s - time * 0.35) / 0.55);
-    float run = smoothstep(0.0, 0.5, f) * smoothstep(1.0, 0.5, f);
-    vec3 c = mix(color, vec3(1.0), core * (0.25 + 0.35 * run));
-    gl_FragColor = vec4(c, (core * (0.72 + 0.28 * run) + halo) * a * opacity);
-    #include <colorspace_fragment>
-  }`;
+const FADES: Record<Fade, number> = { rise: 0, hold: 1, melt: 2, late: 3 };
 
-export interface LineStyle { px: number; opacity: number; head: number; tail: number; taper: boolean; dash?: number }
-
-export class AimLine {
+export class AimBand {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  constructor() {
+  constructor(rings: THREE.IUniform<THREE.Vector3[]>, opacity: THREE.IUniform<number>) {
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
-      vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
-      uniforms: { color: { value: new THREE.Color() }, opacity: { value: 1 }, len: { value: 1 }, head: { value: 0.02 }, tail: { value: 0.1 }, dash: { value: 0 }, time: { value: 0 }, px: { value: 4 }, view: { value: 800 }, taper: { value: 0 } },
+      ...blend,
+      uniforms: { color: { value: new THREE.Color(WARM) }, opacity, rings, len: { value: 1 }, kind: { value: 0 }, D: { value: 0.057 } },
+      vertexShader: /* glsl */ `
+        attribute vec3 band;
+        varying vec3 q; varying vec2 w;
+        void main() { q = band; w = vec2(position.x, -position.z); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      // q: distância ao eixo, meia largura e distância ao começo, tudo em D.
+      fragmentShader: /* glsl */ `
+        uniform vec3 color, rings[${RINGS}];
+        uniform float opacity, len, kind, D;
+        varying vec3 q; varying vec2 w;
+        void main() {
+          float x = abs(q.x), px = max(fwidth(q.x), 1e-5);
+          float inside = 1.0 - smoothstep(q.y - px * 0.5, q.y + px * 0.5, x);
+          float e = max(${EDGE}, px * 1.35);
+          float edge = smoothstep(q.y - e - px * 0.5, q.y - e + px * 0.5, x);
+          float t = clamp(q.z / len, 0.0, 1.0), f, b;
+          if (kind < 0.5) { f = 0.04 + 0.34 * pow(t, 1.5); b = 0.10 + 0.70 * pow(t, 1.3); }
+          else if (kind < 1.5) { f = 0.26; b = 0.66; }
+          else if (kind < 2.5) { f = 0.26 * (1.0 - t); b = 0.75 * (1.0 - t); }
+          else { float k = 1.0 - smoothstep(0.35, 1.0, t); f = 0.26 * k; b = 0.70 * k; }
+          float a = mix(f, b, edge) * inside;
+          // As faixas encostam nos anéis sem passar por cima deles.
+          for (int i = 0; i < ${RINGS}; i++) {
+            float r = distance(w, rings[i].xy), p = max(fwidth(r), 1e-6);
+            a *= rings[i].z > 0.0 ? smoothstep(rings[i].z - p, rings[i].z, r) : 1.0;
+          }
+          if (a < 0.002) discard;
+          ${END}
+        }`,
     }));
     this.mesh.renderOrder = 2;
     this.mesh.frustumCulled = false;
@@ -56,90 +69,109 @@ export class AimLine {
 
   hide() { this.mesh.visible = false; }
 
-  draw(pts: Pt[], color: string, st: LineStyle) {
+  draw({ pts, fade, fan }: Band, D: number) {
     this.mesh.visible = pts.length > 1;
     if (!this.mesh.visible) return;
-    const pos: number[] = [], side: number[] = [], uv: number[] = [], along: number[] = [], idx: number[] = [];
+    const pos: number[] = [], band: number[] = [], idx: number[] = [];
     let s = 0;
     pts.forEach((p, i) => {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-      const ux = p.x - a.x, uy = p.y - a.y, lu = Math.hypot(ux, uy), wx = b.x - p.x, wy = b.y - p.y, lw = Math.hypot(wx, wy);
-      s += lu;
-      let tx = (lu ? ux / lu : 0) + (lw ? wx / lw : 0), ty = (lu ? uy / lu : 0) + (lw ? wy / lw : 0);
-      let t = Math.hypot(tx, ty);
-      if (t < 0.2) { tx = lu ? ux / lu : wx / lw; ty = lu ? uy / lu : wy / lw; t = 1; }
-      tx /= t; ty /= t;
+      s += Math.hypot(p.x - a.x, p.y - a.y);
+      const tx = b.x - a.x, ty = b.y - a.y, l = Math.hypot(tx, ty) || 1;
+      const h = HALF + (fan ? (s / D) * FAN : 0), m = (h + MARGIN) * D;
       for (const k of [1, -1]) {
-        pos.push(p.x, 0.0016, -p.y);
-        side.push(-ty * k, tx * k);
-        uv.push(k, 0);
-        along.push(s);
+        pos.push(p.x - (ty / l) * k * m, 0.0016, -(p.y + (tx / l) * k * m));
+        band.push(k * (h + MARGIN), h, s / D);
       }
       if (i) { const k = i * 2; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); }
     });
     const g = this.mesh.geometry;
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('side', new THREE.Float32BufferAttribute(side, 2));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setAttribute('along', new THREE.Float32BufferAttribute(along, 1));
+    g.setAttribute('band', new THREE.Float32BufferAttribute(band, 3));
     g.setIndex(idx);
     const u = this.mesh.material.uniforms;
-    u.color.value.set(color);
-    u.opacity.value = st.opacity;
-    u.len.value = s;
-    u.head.value = Math.min(st.head, s * 0.4) + 1e-4;
-    u.tail.value = Math.min(st.tail, s) + 1e-4;
-    u.px.value = st.px;
-    u.taper.value = st.taper ? 1 : 0;
-    u.dash.value = st.dash ?? 0;
-  }
-
-  frame(time: number, viewHeight: number) {
-    const u = this.mesh.material.uniforms;
-    u.time.value = time;
-    u.view.value = viewHeight;
+    u.len.value = Math.max(s / D, 1e-4);
+    u.kind.value = FADES[fade];
+    u.D.value = D;
   }
 }
 
-/** Disco no pano: bola fantasma (miolo leve e aro) ou anel de destaque em volta de uma bola. */
-export class AimDisc {
+/** Anel com miolo translúcido, do diâmetro da bola. */
+export class AimRing {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
-  constructor(ghost: boolean) {
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, toneMapped: false,
-      uniforms: { color: { value: new THREE.Color() }, opacity: { value: 1 } },
-      vertexShader: 'varying vec2 q; void main() { q = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: ghost
-        ? `uniform vec3 color; uniform float opacity; varying vec2 q;
-           void main() {
-             float r = length(q) * 1.18, w = fwidth(r) * 1.2 + 0.012;
-             float ring = 1.0 - smoothstep(0.035, 0.035 + w, abs(r - 0.955));
-             float fill = (1.0 - smoothstep(0.93, 0.95, r)) * (0.05 + 0.20 * r * r);
-             float glow = exp(-abs(r - 0.955) * 14.0) * 0.22 * (1.0 - smoothstep(1.1, 1.18, r));
-             gl_FragColor = vec4(color, max(ring * 0.95, fill + glow) * opacity);
-             #include <colorspace_fragment>
-           }`
-        : `uniform vec3 color; uniform float opacity; varying vec2 q;
-           void main() {
-             float r = length(q) * 1.7;
-             float a = smoothstep(0.75, 1.02, r) * exp(-max(0.0, r - 1.02) * 5.0) * (1.0 - smoothstep(1.55, 1.7, r));
-             gl_FragColor = vec4(color, a * 0.75 * opacity);
-             #include <colorspace_fragment>
-           }`,
+  constructor(opacity: THREE.IUniform<number>) {
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.ShaderMaterial({
+      ...blend,
+      uniforms: { color: { value: new THREE.Color(WARM) }, opacity },
+      vertexShader: 'varying vec2 q; void main() { q = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: /* glsl */ `
+        uniform vec3 color; uniform float opacity; varying vec2 q;
+        void main() {
+          float r = length(q), px = max(fwidth(r), 1e-5), k = max(${RING}, px * 1.5);
+          float disc = 1.0 - smoothstep(0.5 - px * 0.5, 0.5 + px * 0.5, r);
+          float ring = smoothstep(0.5 - k - px * 0.5, 0.5 - k + px * 0.5, r);
+          float a = disc * mix(0.32, 0.88, ring);
+          if (a < 0.002) discard;
+          ${END}
+        }`,
     }));
     this.mesh.rotation.x = -Math.PI / 2;
     this.mesh.renderOrder = 2;
     this.mesh.visible = false;
-    this.scale = ghost ? 1.18 : 1.7;
   }
-  private scale: number;
-
-  show(p: Pt | null, R: number, color: string, opacity: number) {
-    this.mesh.visible = !!p;
-    if (!p) return;
-    this.mesh.position.set(p.x, 0.0018, -p.y);
-    this.mesh.scale.setScalar(R * this.scale);
+  show(p: Pt, D: number, color: string) {
+    this.mesh.visible = true;
+    this.mesh.position.set(p.x, 0.0016, -p.y);
+    this.mesh.scale.setScalar(D);
     this.mesh.material.uniforms.color.value.set(color);
-    this.mesh.material.uniforms.opacity.value = opacity;
   }
+}
+
+/** Guarda o conjunto de faixas e anéis, criando mais só quando precisa. */
+export class AimGuide {
+  readonly group = new THREE.Group();
+  private bands: AimBand[] = [];
+  private discs: AimRing[] = [];
+  private opacity = { value: 0 };
+  private rings = { value: Array.from({ length: RINGS }, () => new THREE.Vector3()) };
+  private goal = 0;
+
+  hide() { this.group.visible = false; this.opacity.value = 0; }
+
+  draw(bands: Band[], rings: (Pt & { color?: string })[], D: number, strength: number) {
+    this.group.visible = true;
+    this.goal = strength;
+    this.rings.value.forEach((v, i) => { const r = rings[i]; if (r) v.set(r.x, r.y, D / 2); else v.setScalar(0); });
+    while (this.bands.length < bands.length) { const b = new AimBand(this.rings, this.opacity); this.bands.push(b); this.group.add(b.mesh); }
+    this.bands.forEach((b, i) => { if (bands[i]) b.draw(bands[i], D); else b.hide(); });
+    while (this.discs.length < Math.min(RINGS, rings.length)) { const d = new AimRing(this.opacity); this.discs.push(d); this.group.add(d.mesh); }
+    this.discs.forEach((d, i) => { if (rings[i]) d.show(rings[i], D, rings[i].color ?? WARM); else d.mesh.visible = false; });
+  }
+
+  /** Surge rápido, sem piscar. */
+  frame(dt: number) { this.opacity.value += (this.goal - this.opacity.value) * (1 - Math.exp(-dt * 28)); }
+}
+
+/* ------------------------------------------------------- realce da bola */
+
+export interface Glow { on: { value: number }; edge: { value: number }; tint: { value: THREE.Color } }
+
+/** Prepara o material da bola para o contorno: fica por dentro da silhueta, com um véu que deixa a bola fosca. */
+export function addGlow(m: THREE.MeshPhysicalMaterial): Glow {
+  const u: Glow = { on: { value: 0 }, edge: { value: 0.87 }, tint: { value: new THREE.Color(WARM) } };
+  m.onBeforeCompile = (s) => {
+    s.uniforms.glowOn = u.on; s.uniforms.glowEdge = u.edge; s.uniforms.glowTint = u.tint;
+    s.fragmentShader = s.fragmentShader
+      .replace('void main() {', 'uniform float glowOn, glowEdge; uniform vec3 glowTint;\nvoid main() {')
+      // Número e listra borram sob o véu.
+      .replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, glowOn * 4.5 )'))
+      .replace('#include <colorspace_fragment>', /* glsl */ `#include <colorspace_fragment>
+        if (glowOn > 0.0) {
+          float gn = dot(normalize(vNormal), normalize(vViewPosition)), gs = sqrt(max(0.0, 1.0 - gn * gn));
+          float ga = max(0.24, 0.9 * smoothstep(glowEdge - 0.02, glowEdge + 0.02, gs)) * glowOn;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, glowTint, ga);
+        }`);
+  };
+  m.customProgramCacheKey = () => 'bola-com-realce';
+  return u;
 }

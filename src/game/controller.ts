@@ -5,13 +5,14 @@
 import { effect, signal } from '@preact/signals';
 import { sampleTrack, simulate, St, type BallPos, type Sample, type Shot, type SimEvent, type SimResult } from '../physics/sim';
 import {
-  applyShot, cueFloor, defaultCue, geo, legalTargets, maxElevation, needsPocket, newGame, tableOf, validCue, type GameState, type Mode, type ShotInput, type Side,
+  applyShot, cueFloor, defaultCue, legalTargets, maxElevation, needsPocket, newGame, tableOf, validCue, type GameState, type Mode, type ShotInput, type Side,
 } from '../rules';
 import type { Session } from '../room/session';
 import { settings } from '../room/profile';
 import { sfx } from '../audio/sfx';
 import { radioLevel, radioPlaying, setListener } from '../radio/player';
-import { Stage, type CamMode, type GuideView } from '../render/stage';
+import { Stage, type CamMode } from '../render/stage';
+import { aimGuide } from './guide';
 
 export const speedOf = (p: number) => 0.12 + 8.3 * Math.pow(p, 1.7);
 const STRIKE = 0.1;
@@ -410,12 +411,7 @@ export class Controller {
 
   /* ---------------------------------------------------------------- mira */
 
-  /**
-   * Linhas de mira, conforme a regra da sala:
-   *  - completa: caminho inteiro (com tabelas), saída da bola visada e da branca;
-   *  - parcial: só até a primeira bola ou tabela, com um toque curto na bola visada;
-   *  - desligada: nada; a mira é o próprio taco.
-   */
+  /** Linhas de mira, conforme a regra da sala (o que cada uma mostra está em guide.ts). */
   private updateGuide(g: GameState, shot: Shot, balls: BallPos[], mine: boolean) {
     const rule = this.session.state.value?.config.guide ?? 'parcial';
     if (rule === 'desligada') {
@@ -424,72 +420,11 @@ export class Controller {
       return;
     }
     const full = rule === 'completa';
-    const R = geo(g.mode).spec.R;
-    const sim = simulate(tableOf(g.mode), balls, shot, { stopAtFirstHit: true, maxEvents: 60 });
-    const tr = sim.tracks[sim.ids.indexOf(0)];
-    const hit = sim.events.find((e) => e.k === 'bb');
-    const rail = full ? undefined : sim.events.find((e) => e.k === 'bc' && e.a === 0 && !e.frozen && (!hit || e.t < hit.t));
-    const o = this.sample;
-    const end = rail ? rail.t : hit ? hit.t : Math.min(sim.duration, 6);
-    const limit = full ? (hit ? 99 : 2.6) : 1.15;
-    const path: { x: number; y: number }[] = [];
-    let len = 0;
-    for (let i = 0; i < tr.length && tr[i].t <= end && len < limit; i++) {
-      const t1 = Math.min(end, tr[i + 1]?.t ?? end);
-      const n = tr[i].st === St.Slide || tr[i].st === St.Air ? 14 : full ? 3 : 8;
-      for (let k = i ? 1 : 0; k <= n; k++) {
-        // Instante levemente antes do contato, para não ler o trecho seguinte.
-        sampleTrack(tr, Math.min(tr[i].t + ((t1 - tr[i].t) * k) / n, t1 - 1e-9), o);
-        const p = { x: o.x, y: o.y }, q = path[path.length - 1];
-        const d = q ? Math.hypot(p.x - q.x, p.y - q.y) : 1;
-        if (d < 1e-5) continue;
-        if (q) len += d;
-        path.push(p);
-        if (len >= limit) break;
-      }
-    }
-    // A linha sai da borda da branca, não do meio dela.
-    while (path.length > 2 && Math.hypot(path[1].x - this.cue.x, path[1].y - this.cue.y) < R * 1.15) path.splice(1, 1);
-    if (path.length > 1) {
-      const a = path[0], b = path[1], d = Math.hypot(b.x - a.x, b.y - a.y);
-      if (d > R * 1.15) path[0] = { x: a.x + ((b.x - a.x) / d) * R * 1.1, y: a.y + ((b.y - a.y) / d) * R * 1.1 };
-    }
-    const seen = !!hit && !rail && len < limit;
-    const first = seen && hit?.k === 'bb' ? (hit.a === 0 ? hit.b : hit.a) : null;
-    this.target.value = first;
-    const legal = first === null || this.push.value || legalTargets(g).includes(first);
-    let object: GuideView['object'] = null, after: GuideView['after'] = null, ghost: GuideView['ghost'] = null, target: GuideView['target'] = null;
-    let aimed: number | null = null;
-    if (hit && first !== null) {
-      sampleTrack(tr, hit.t - 1e-9, o);
-      ghost = { x: o.x, y: o.y };
-      const oi = sim.ids.indexOf(first);
-      const ob = sampleTrack(sim.tracks[oi], hit.t + 1e-9, blank());
-      target = { x: ob.x, y: ob.y };
-      // Contato em grupo: a velocidade final aparece no último trecho.
-      const lastO = sim.tracks[oi][sim.tracks[oi].length - 1], lastC = tr[tr.length - 1];
-      const vx = lastO.vx || ob.vx, vy = lastO.vy || ob.vy, v = Math.hypot(vx, vy);
-      if (v > 1e-4) {
-        const ux = vx / v, uy = vy / v, l = full ? 0.55 : 0.11;
-        object = [{ x: ob.x + ux * R, y: ob.y + uy * R }, { x: ob.x + ux * (R + l), y: ob.y + uy * (R + l) }];
-        let bd = 0.12;
-        this.stage.g.pockets.forEach((p, i) => {
-          const rx = p.mx - ob.x, ry = p.my - ob.y, al = rx * ux + ry * uy, off = Math.abs(rx * uy - ry * ux);
-          if (al > 0 && off < bd) { bd = off; aimed = i; }
-        });
-      }
-      const cv = Math.hypot(lastC.vx, lastC.vy);
-      if (full && cv > 0.02) {
-        const l = Math.min(0.24, 0.05 + cv * 0.1), ux = lastC.vx / cv, uy = lastC.vy / cv;
-        after = [{ x: ghost.x + ux * R, y: ghost.y + uy * R }, { x: ghost.x + ux * (R + l), y: ghost.y + uy * (R + l) }];
-      }
-      // A linha termina na borda da bola fantasma.
-      const q = path[path.length - 1], p = path[path.length - 2];
-      if (q && p) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d > R * 1.2) path[path.length - 1] = { x: q.x - ((q.x - p.x) / d) * R, y: q.y - ((q.y - p.y) / d) * R }; }
-    }
+    const v = aimGuide(tableOf(g.mode), balls, shot, full);
+    this.target.value = v.first;
     // Só a mira completa escolhe a caçapa sozinha.
-    if (mine && full && needsPocket(g) && !this.pocketManual) this.pocket.value = aimed;
-    this.stage.setGuide({ path, open: !seen, ghost, target, object, after, legal, dim: !mine });
+    if (mine && full && needsPocket(g) && !this.pocketManual) this.pocket.value = v.pocket;
+    this.stage.setGuide({ ...v, legal: v.first === null || this.push.value || legalTargets(g).includes(v.first), dim: !mine });
   }
 
   /* --------------------------------------------------------------- quadro */

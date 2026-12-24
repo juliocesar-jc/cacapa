@@ -5,33 +5,20 @@ import { tableGeometry, type TableGeometry } from '../physics/table';
 import { ballTexture, blobTexture, caquinhoTexture, CLOTHS, wallTexture, woodTexture } from './textures';
 import { BACK, FRAME } from '../rules/cue';
 import { CABINET, ROOM, stepLoose, type Loose, type Solid } from './loose';
-import { AimDisc, AimLine, type Pt } from './aimline';
+import type { GuideView } from '../game/guide';
+import { addGlow, AimGuide, PULSE, type Glow } from './aimline';
 import { buildTable } from './table';
 
 export type CamMode = 'mira' | 'topo' | 'livre';
-export interface GuideView {
-  /** Caminho da branca até o contato. */
-  path: Pt[];
-  /** O caminho continua além do que é mostrado: dissolve a ponta. */
-  open: boolean;
-  /** Branca no instante do contato. */
-  ghost: Pt | null;
-  /** Bola visada, para o destaque. */
-  target: Pt | null;
-  object: [Pt, Pt] | null;
-  after: [Pt, Pt] | null;
-  legal: boolean;
-  /** Mira de outra pessoa: mais discreta. */
-  dim: boolean;
-}
 export interface CueView { x: number; y: number; dx: number; dy: number; el: number; a: number; b: number; pull: number; visible: boolean }
 
 const FLOOR = ROOM.floor;
+const GOOD = '#fff8ea', WRONG = '#ff7a5c';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const P = (x: number, y: number, z: number, o = new THREE.Vector3()) => o.set(x, z, -y);
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt));
 
-export interface BallObj { id: number; mesh: THREE.Mesh; blob: THREE.Mesh; x: number; y: number; z: number; visible: boolean }
+export interface BallObj { id: number; glow: Glow; mesh: THREE.Mesh; blob: THREE.Mesh; x: number; y: number; z: number; visible: boolean }
 
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
@@ -59,10 +46,9 @@ export class Stage {
   private lamp = new THREE.Group();
   private spots: THREE.SpotLight[] = [];
   private cue = new THREE.Group();
-  private guide = new THREE.Group();
-  private lines = { path: new AimLine(), object: new AimLine(), after: new AimLine() };
-  private ghost = new AimDisc(true);
-  private halo = new AimDisc(false);
+  private guide = new AimGuide();
+  /** Bola visada e há quanto tempo: o pulso começa no alto. */
+  private aimed: { id: number; since: number; k: number } | null = null;
   private targetRing: THREE.Mesh;
   private markers: THREE.Mesh[] = [];
   private handDisc: THREE.Mesh;
@@ -89,11 +75,10 @@ export class Stage {
     this.buildRoom();
     this.buildLights();
     this.buildCue();
-    this.scene.add(this.guide);
+    this.scene.add(this.guide.group);
 
     const flat = (color: string, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, toneMapped: false });
-    this.guide.add(this.lines.path.mesh, this.lines.object.mesh, this.lines.after.mesh, this.ghost.mesh, this.halo.mesh);
-    this.guide.visible = false;
+    this.guide.hide();
     this.targetRing = new THREE.Mesh(new THREE.RingGeometry(1.12, 1.28, 48), flat('#ffc845', 0.95));
     this.handDisc = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.5, 48), flat('#fff6df', 0.8));
     for (const m of [this.targetRing, this.handDisc]) {
@@ -303,7 +288,9 @@ export class Stage {
     const R = this.g.spec.R;
     let map = this.textures.get(kind);
     if (!map) { map = ballTexture(this.mode, id); this.textures.set(kind, map); }
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(R, 48, 32), new THREE.MeshPhysicalMaterial({ map, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1.35 }));
+    const mat = new THREE.MeshPhysicalMaterial({ map, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1.35 });
+    const glow = addGlow(mat);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(R, 48, 32), mat);
     mesh.name = kind;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -314,7 +301,7 @@ export class Stage {
     blob.rotation.x = -Math.PI / 2;
     blob.renderOrder = 1;
     this.scene.add(mesh, blob);
-    const b: BallObj = { id, mesh, blob, x: 0, y: 0, z: R, visible: true };
+    const b: BallObj = { id, glow, mesh, blob, x: 0, y: 0, z: R, visible: true };
     this.balls.set(id, b);
     return b;
   }
@@ -407,25 +394,35 @@ export class Stage {
   }
 
   setGuide(v: GuideView | null) {
-    this.guide.visible = !!v;
-    if (!v) return;
-    const color = v.legal ? '#fff3d6' : '#ff6a4d', k = v.dim ? 0.5 : 1;
-    // Falta aparece também na forma (tracejado), não só na cor.
-    const dash = v.legal ? 0 : 0.034;
-    const { path, object, after } = this.lines;
-    path.draw(v.path, color, { px: 6.5, opacity: 0.95 * k, head: 0.05, tail: v.open ? 0.45 : 0.004, taper: false, dash });
-    const seg = (l: [Pt, Pt]) => Array.from({ length: 7 }, (_, i) => ({ x: l[0].x + ((l[1].x - l[0].x) * i) / 6, y: l[0].y + ((l[1].y - l[0].y) * i) / 6 }));
-    if (v.object) object.draw(seg(v.object), v.legal ? '#ffd56a' : color, { px: 8, opacity: k, head: 0.004, tail: 0.6 * Math.hypot(v.object[1].x - v.object[0].x, v.object[1].y - v.object[0].y), taper: true, dash });
-    else object.hide();
-    if (v.after) after.draw(seg(v.after), '#bfe3f2', { px: 5.5, opacity: 0.7 * k, head: 0.004, tail: 0.12, taper: true, dash: 0.02 });
-    else after.hide();
-    this.ghost.show(v.ghost, this.g.spec.R, color, k);
-    this.halo.show(v.target, this.g.spec.R, v.legal ? '#ffd56a' : color, k);
+    if (!v) { this.guide.hide(); this.setAimed(null); return; }
+    const D = this.g.spec.R * 2, k = v.dim ? 0.55 : 1;
+    // Bola errada: o desenho é o mesmo, só o anel e o contorno dela avermelham.
+    const tint = v.legal ? GOOD : WRONG;
+    this.guide.draw(v.bands, v.target ? [...v.rings, { ...v.target, color: tint }] : v.rings, D, k);
+    this.setAimed(v.target?.id ?? null, k, tint);
+  }
+
+  private setAimed(id: number | null, k = 1, tint = GOOD) {
+    if (this.aimed && this.aimed.id !== id) { const b = this.balls.get(this.aimed.id); if (b) b.glow.on.value = 0; }
+    if (id === null) { this.aimed = null; return; }
+    if (this.aimed?.id === id) this.aimed.k = k; else this.aimed = { id, since: this.clock, k };
+    this.balls.get(id)?.glow.tint.value.set(tint).convertLinearToSRGB();
+  }
+
+  /** Contorno que pulsa na bola visada; com movimento reduzido fica aceso e parado. */
+  private pulseAimed() {
+    const b = this.aimed && this.balls.get(this.aimed.id);
+    if (!b || !this.aimed) return;
+    b.glow.on.value = this.aimed.k * (calm.matches ? 0.7 : 0.5 + 0.5 * Math.cos(((this.clock - this.aimed.since) / PULSE) * Math.PI * 2));
+    const px = (this.g.spec.R / this.camera.position.distanceTo(b.mesh.position) / Math.tan((this.camera.fov * Math.PI) / 360)) * (this.canvas.clientHeight / 2);
+    // Contorno com 0,065 do diâmetro, mas nunca mais fino que ~1,6 px.
+    b.glow.edge.value = 1 - Math.max(0.13, Math.min(0.4, 1.6 / Math.max(1, px)));
   }
 
   setTargetRing(id: number | null) {
     const b = id === null ? undefined : this.balls.get(id);
-    this.targetRing.visible = !!b?.visible;
+    // Já mirada, ela tem o anel da própria mira.
+    this.targetRing.visible = !!b?.visible && this.aimed?.id !== id;
     if (!b) return;
     this.targetRing.position.set(b.x, 0.0014, -b.y);
     this.targetRing.scale.setScalar(b.mesh.scale.x * this.g.spec.R);
@@ -553,7 +550,8 @@ export class Stage {
 
   render(dt: number) {
     this.updateLoose(dt);
-    if (this.guide.visible) for (const l of Object.values(this.lines)) l.frame(calm.matches ? 0 : this.clock, this.canvas.clientHeight || 1);
+    this.guide.frame(dt);
+    this.pulseAimed();
     this.renderer.render(this.scene, this.camera);
     // Qualidade automática: cai um nível se ficar abaixo de ~40 fps por alguns segundos.
     if (!this.auto || document.hidden || dt > 0.25) return;
