@@ -22,10 +22,10 @@ O resumo de cada jogo aparece dentro do próprio jogo, no botão **Regras**. Aqu
 
 | Opção | Valores |
 |---|---|
-| Linhas de mira | **Completa**: caminho inteiro, tabelas e saída das duas bolas. **Parcial** (padrão): só até a primeira bola ou tabela, com um risco curto na bola visada. **Desligada**: nenhuma linha |
+| Linhas de mira | **Completa**: tabelas da branca, a bola visada até a caçapa ou a tabela, e a branca depois do contato. **Parcial** (padrão): faixa até a primeira bola ou tabela e duas saídas curtas, de dois diâmetros. **Desligada**: nenhuma linha |
 | Tempo por tacada | livre, 30, 45, 60 ou 90 s, com uma extensão de 30 s por jogador |
 | Cantar caçapa | nunca, só na bola decisiva, ou em toda tacada |
 | Partida | vence quem fizer 1, 2, 3, 5 ou 7 vitórias |
 | Saída | alternada ou de quem venceu |
 
-A linha parcial segue a ideia da sinuca do GTA 6, conforme descrito em guias do jogo: linha longa para a branca e curta atrás da bola visada ([Nerdschalk](https://nerdschalk.com), [TCNO](https://guides.tcno.co/gta6/8-ball-break/), [The Click](https://www.theclick.gg/gta-6-how-to-play-pool/)). O desenho e o código são próprios.
+As duas usam o mesmo desenho, inspirado na mira da sinuca do GTA 6 e medido em quadros de vídeos do jogo, como [este tutorial](https://youtu.be/aanpxMZrvHs). O desenho e o código são próprios. Uma diferença: aqui, mirar numa bola que dá falta avermelha o anel e o contorno dela.

@@ -14,7 +14,8 @@ Não há servidor de jogo nem cadastro: o site é só arquivos estáticos e os n
 |---|---|
 | Jogos | Bola 8, Bola 9, Sinuca brasileira e Par ou ímpar, com faltas, castigo e caçapa cantada |
 | Mesa | física por eventos, efeito, curva, salto; o taco inclina quando a tabela ou outra bola obriga |
-| Linhas de mira | completa, parcial ou desligada, escolhidas ao criar a sala |
+| Linhas de mira | faixa translúcida, anéis nos contatos e contorno pulsando na bola visada; alcance completo, parcial ou desligado, escolhido ao criar a sala |
+| Celular | em pé ou deitado, com roda de ajuste fino, vibração (Android) e interface que some enquanto se mira |
 | Sala | até 16 pessoas, plateia, fila (vencedor fica, perdedor vai para o fim) e conversa |
 | Bot | quatro níveis, responde na conversa e entra no lugar de quem caiu |
 | Rádio | vídeos do YouTube no mesmo ponto para todos, fila compartilhada e efeito de caixa de som |
@@ -26,16 +27,20 @@ Não há servidor de jogo nem cadastro: o site é só arquivos estáticos e os n
 | **Linha completa** | **Vista de cima** |
 | ![Linhas completas, com a saída das bolas](docs/img/completa.jpg) | ![Mesa vista de cima](docs/img/de-cima.jpg) |
 
+| No celular | De cima | Convite |
+|---|---|---|
+| ![Mira no celular em pé](docs/img/celular.jpg) | ![Mesa em pé vista de cima no celular](docs/img/celular-de-cima.jpg) | ![Convite com QR code](docs/img/convite.jpg) |
+
 ## Como jogar
 
 1. Abra o site, escreva seu nick e clique em **Jogar com amigos**.
-2. Clique em **Copiar convite** e mande o link.
+2. Clique em **Convidar**: quem está do lado aponta a câmera para o QR code, quem está longe recebe o link.
 3. Com os dois na mesa, clique em **Começar**. Quem chegar depois assiste e pode entrar na fila.
 
 | Ação | Mouse | Toque |
 |---|---|---|
-| Mirar | arraste na mesa ou clique numa bola | arraste na mesa ou toque numa bola |
-| Ajuste fino | régua embaixo, ou `Shift` + arraste | régua embaixo |
+| Mirar | arraste na mesa ou clique numa bola | arraste em qualquer lugar ou toque numa bola |
+| Ajuste fino | arraste devagar, roda embaixo ou `Shift` + arraste | arraste devagar ou roda embaixo |
 | Força | puxe o taco da direita e solte | igual |
 | Cancelar | volte ao topo ou `Esc` | volte ao topo |
 | Efeito e inclinação | clique na branca pequena | toque na branca pequena |
@@ -57,7 +62,7 @@ npm run dev
 npm test
 ```
 
-Física, regras, bot, sala, validação e identidade. Os cenários em navegador usam até quatro pessoas ao mesmo tempo (quedas, fila, ataque, rede real, rádio) e pedem o site montado em outro terminal:
+Física, regras, bot, sala, mira, QR code, validação e identidade. Os cenários em navegador usam até quatro pessoas ao mesmo tempo (quedas, fila, ataque, rede real, rádio) e pedem o site montado em outro terminal:
 
 ```bash
 npm run build && npx vite preview --port 4517

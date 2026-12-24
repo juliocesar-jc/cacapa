@@ -46,6 +46,21 @@ Está em `src/physics`. A simulação não anda em passos fixos: calcula o insta
 
 Usa só soma, subtração, multiplicação, divisão e raiz quadrada, que dão o mesmo resultado em qualquer navegador. Por isso a rede transmite a tacada, e não a posição das bolas.
 
+## Mira
+
+| Arquivo | O que decide |
+|---|---|
+| `src/game/guide.ts` | o que cada regra mostra, a partir da mesma simulação da tacada |
+| `src/render/aimline.ts` | o desenho: faixa de 0,6 diâmetro com bordas claras, anéis e contorno pulsante, em shaders próprios |
+| `src/game/steer.ts` | quanto a mira gira por pixel |
+| `src/game/haptics.ts` | quando o aparelho vibra |
+
+Encaçapar a 1 m pede cerca de 0,2° de precisão. Por isso o arrasto é relativo e o ganho depende da velocidade: devagar, 0,02° por pixel; rápido, até 0,3°. Encostar na mesa nunca muda a mira, e o tremor ao soltar o dedo é descartado.
+
+A câmera de mira enquadra a branca e a bola visada sozinha. Trocar de câmera sempre passa de uma à outra, sem corte.
+
+A vibração usa `navigator.vibrate`, que não existe no Safari do iPhone. Travar a rotação também só funciona no Android; no iPhone o jogo explica como girar.
+
 ## Rede
 
 1. **Encontro.** Brokers MQTT públicos (EMQX, HiveMQ, Mosquitto), ao mesmo tempo. O tópico é um hash do código da sala e o conteúdo vai cifrado com AES-GCM; a chave sai do código, que só existe no link.
