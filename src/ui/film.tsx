@@ -1,6 +1,6 @@
 /** Replay: rever a jogada em câmera lenta e mandar o lance por link. */
 import { useSignal } from '@preact/signals';
-import { useEffect, useMemo } from 'preact/hooks';
+import { useEffect, useMemo, useRef } from 'preact/hooks';
 import { decodeClip, encodeClip, faithful, type Clip } from '../game/clip';
 import type { Controller } from '../game/controller';
 import { simulate } from '../physics/sim';
@@ -31,7 +31,8 @@ const CAMS = [['filme', 'film', 'Cinema'], ['topo', 'top', 'De cima'], ['livre',
 
 export function FilmBar({ c, onClose, closeText = 'Voltar ao jogo' }: { c: Controller; onClose: () => void; closeText?: string }) {
   useTick(500);
-  const film = c.film.value!, out = useLeaving(), ended = c.filmEnded.value;
+  // Saindo de cena o replay já acabou: a barra some mostrando o último lance.
+  const kept = useRef(c.film.value), film = (kept.current = c.film.value ?? kept.current)!, out = useLeaving(), ended = c.filmEnded.value;
   const info = useMemo(() => {
     const kind = tableOf(film.mode), sim = simulate(kind, film.balls, film.shot);
     const t = trickOf(sim, tableGeometry(kind)), pots = sim.events.filter((e) => e.k === 'pocket' && e.a !== 0).length;

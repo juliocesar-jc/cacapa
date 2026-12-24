@@ -1,6 +1,7 @@
 import { finalBall, legalTargets, lowest, needsPocket, onFinal, other, remaining, type EndReason, type Foul, type GameState, type Group, type InHand, type Mode, type Option, type Side } from '../rules';
 import type { TrickKind } from '../ai/magic';
 import type { BotLevel, Guide } from '../room/state';
+import type { Format } from '../room/cup';
 
 export const MODES: Record<Mode, { name: string; line: string }> = {
   bola8: { name: 'Bola 8', line: 'Lisas contra listradas. A 8 decide.' },
@@ -10,12 +11,19 @@ export const MODES: Record<Mode, { name: string; line: string }> = {
 };
 /** Explicações da preparação: uma frase no tooltip e o detalhe ao tocar em "?". */
 export const OPTIONS = {
+  format: { name: 'Formato', tip: 'Um contra um, duplas ou campeonato.', more: 'Duplas: dois de cada lado, e os parceiros se revezam a cada entrada; quem mata continua. Campeonato: mata-mata de 4 ou 8 na mesma mesa, uma partida por vez; bots ocupam as vagas que sobrarem.' },
   raceTo: { name: 'Vence quem fizer', tip: 'Quantas partidas alguém precisa ganhar para vencer o confronto.', more: 'Com 1, uma partida decide tudo. Com 3, joga-se até alguém ganhar três, e o placar do confronto fica no meio, entre os dois nomes.' },
   clock: { name: 'Tempo por tacada', tip: 'Quanto cada um tem para jogar. Estourar o tempo é falta.', more: 'O relógio só corre com as bolas paradas. Cada jogador pode pedir +30 s uma vez por partida. Na saída há 15 s a mais. Se alguém cair, o relógio para.' },
   guide: { name: 'Linhas de mira', tip: 'Quanto a mesa mostra sobre o caminho das bolas.', more: 'Completa: o mesmo desenho da parcial, só que generoso; mostra as tabelas da branca, a bola visada até a caçapa ou a tabela e para onde a branca vai depois. Parcial: faixa até a primeira bola ou tabela e duas saídas curtas; o resto é com você. Desligada: nenhuma linha, a mira é o próprio taco. Vale igual para os dois.' },
   call: { name: 'Cantar caçapa', tip: 'Se é preciso avisar em qual caçapa a bola vai cair.', more: 'Cantar é apontar a caçapa antes de tacar: clique nela na mesa. Se a bola cair em outra, você perde a vez. Na bola decisiva, cair na caçapa errada perde a partida.' },
   breakRule: { name: 'Próxima saída', tip: 'Quem abre a partida seguinte do confronto.', more: 'Alternada: cada um sai uma vez. Do vencedor: quem ganhou a última sai de novo, o que favorece quem está embalado.' },
 } as const;
+export const FORMAT_NAMES: [Format, string, string][] = [
+  ['solo', '1 contra 1', 'Quem espera entra contra o vencedor'],
+  ['duplas', 'Duplas', 'Dois de cada lado, revezando o taco'],
+  ['copa4', 'Copa de 4', 'Semifinal e final'],
+  ['copa8', 'Copa de 8', 'Quartas, semifinal e final'],
+];
 export const GUIDES: [Guide, string, string][] = [
   ['completa', 'Completa', 'Caminho inteiro, tabelas e saída das duas bolas'],
   ['parcial', 'Parcial', 'Só até a primeira bola ou tabela'],

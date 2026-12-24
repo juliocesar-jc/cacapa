@@ -4,6 +4,7 @@ import { cleanCode } from '../room/session';
 import { enter, invited, makeCode, openDrills } from './app';
 import { Avatar, Icon, toast } from './bits';
 import { HistoryDialog } from './history';
+import { InstallLink } from './install';
 import { CuePick } from './look';
 import { Leave } from './motion';
 import { history as past } from '../room/history';
@@ -70,6 +71,7 @@ export function Home() {
           <button class="link past" onClick={() => { hist.value = true; }}><Icon n="cup" size={18} />{past.value.games ? `Histórico: ${past.value.won} ${past.value.won === 1 ? 'vitória' : 'vitórias'}` : 'Histórico e conquistas'}</button>
         </>
       )}
+      {!inv && <InstallLink />}
       <Leave>{hist.value && <HistoryDialog onClose={() => { hist.value = false; }} />}</Leave>
     </main>
   );

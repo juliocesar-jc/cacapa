@@ -12,7 +12,7 @@ import type { Session } from '../room/session';
 import { profile, settings } from '../room/profile';
 import { sfx, type Ear } from '../audio/sfx';
 import { radioLevel, radioPlaying, setListener } from '../radio/player';
-import { member } from '../room/state';
+import { member, sideOf, type Match } from '../room/state';
 import type { Cloth, CueStyle, Hall } from '../render/look';
 import { trickOf, type Trick } from '../ai/magic';
 import { cutOf, makeClip, pace, type Clip, type Cut } from './clip';
@@ -24,6 +24,8 @@ import { gain, Release, Speed } from './steer';
 
 const STRIKE = 0.1;
 
+/** Durante a tacada, quem aparece no lado que tacou é quem tacou, não o parceiro que vem depois. */
+const shooters = (m: Match): [string, string] => { const l = m.lastShot, p: [string, string] = [...m.players]; if (l?.who) p[l.by] = l.who; return p; };
 export interface View { match: string; shotNo: number; game: GameState; animating: boolean; players: [string, string] }
 
 interface Anim {
@@ -150,12 +152,16 @@ export class Controller {
   get mySide(): Side | null {
     const v = this.view.value;
     if (!v) return null;
+    const s = this.session.state.value;
+    if (s?.match?.teams && s.match.id === v.match) return sideOf(s, this.session.id);
     return v.players[0] === this.session.id ? 0 : v.players[1] === this.session.id ? 1 : null;
   }
+  /** Nas duplas: é o meu lado e sou eu que estou com o taco? */
+  get holding(): boolean { const k = this.mySide; return k !== null && this.view.value!.players[k] === this.session.id; }
   /** Posso mirar e tacar agora? */
   get myTurn(): boolean {
     const v = this.view.value, s = this.session.state.value;
-    return !this.film.value && !!v && !v.animating && !!s && s.phase === 'playing' && v.game.phase !== 'over' && !v.game.pending && v.game.turn === this.mySide && s.match?.pausedAt === null;
+    return !this.film.value && !!v && !v.animating && !!s && s.phase === 'playing' && v.game.phase !== 'over' && !v.game.pending && v.game.turn === this.mySide && this.holding && s.match?.pausedAt === null;
   }
   get elevation() { return Math.max(this.elev.value, this.minElev.value); }
 
@@ -194,7 +200,7 @@ export class Controller {
       this.ensureTable(m.game.mode);
       const late = next ? 0 : Math.max(0, elapsed / 1000);
       const prev = v && v.match === m.id ? v.game : { ...m.game, phase: 'play' as const, last: null, winner: null, pending: null };
-      this.view.value = { match: m.id, shotNo: m.shotNo, game: prev, animating: true, players: m.players };
+      this.view.value = { match: m.id, shotNo: m.shotNo, game: prev, animating: true, players: shooters(m) };
       this.startAnim(l!.no, l!.before, l!.input.shot, l!.by, late, false);
       return;
     }

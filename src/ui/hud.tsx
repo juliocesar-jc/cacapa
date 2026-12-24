@@ -3,9 +3,12 @@ import { useEffect, useRef } from 'preact/hooks';
 import type { Controller } from '../game/controller';
 import { finalBall, lowest, needsPocket, onFinal, remaining, type GameState, type Side } from '../rules';
 import type { Session } from '../room/session';
-import { autoLevel, AUTO_WO, CLAIM_AFTER, member } from '../room/state';
+import { talking } from '../net/voice';
+import { autoLevel, AUTO_WO, CLAIM_AFTER, member, nextUp, teamOf, wonBy } from '../room/state';
+import { champion, nextGame, roundName } from '../room/cup';
 import { settings } from '../room/profile';
 import { Avatar, Ball, clock, Icon, useTick } from './bits';
+import { Bracket } from './cup';
 import { tip } from './controls';
 import { compact } from './menu';
 import { Leave, Num, useLeaving } from './motion';
@@ -27,9 +30,11 @@ function PlayerInfo({ s, c, k }: { s: Session; c: Controller; k: Side }) {
   const quiet = muted.value.has(id);
   const level = autoLevel(m);
   const net = !m ? 'Saiu da sala' : m.bot ? botTag(m.bot) : id === s.id ? 'Você' : !m.online ? (level ? 'Caiu, o bot está jogando' : 'Sem conexão') : !link ? 'Conectando' : link.direct ? `Conexão direta${link.rtt ? `, ${Math.round(link.rtt)} ms` : ''}` : 'Conexão pela reserva, mais lenta';
+  const mate = st.match?.teams?.[k].map((q) => member(st, q)).find((q) => q && q.id !== id);
   return (
     <section class={`ficha p${k}${useLeaving() ? ' leaving' : ''}`} id={`ficha-${k}`} aria-label={`Sobre ${m?.nick ?? 'o jogador'}`}>
       <p class="info-net">{link && m?.online && <i class={`net ${link.direct ? 'ok' : 'relay'}`} />}{net}{id === st.host ? ', abriu a mesa' : ''}</p>
+      {mate && <p class="info-net">Joga em dupla com {mate.id === s.id ? 'você' : mate.nick}. Os números são dos dois.</p>}
       {x && (
         <dl class="stats">
           <div><dt>Encaçapadas</dt><dd>{x.potted}</dd></div>
@@ -39,7 +44,7 @@ function PlayerInfo({ s, c, k }: { s: Session; c: Controller; k: Side }) {
           <div><dt>Vitórias na mesa</dt><dd>{m?.won ?? 0} de {m?.played ?? 0}</dd></div>
         </dl>
       )}
-      {id !== s.id && m && <button class="link" onClick={() => { const n = new Set(muted.value); if (quiet) n.delete(id); else n.add(id); muted.value = n; }}><Icon n={quiet ? 'sound' : 'mute'} size={16} />{quiet ? 'Voltar a ver as mensagens' : 'Silenciar na conversa'}</button>}
+      {id !== s.id && m && <button class="link" onClick={() => { const n = new Set(muted.value); if (quiet) n.delete(id); else n.add(id); muted.value = n; }}><Icon n={quiet ? 'sound' : 'mute'} size={16} />{quiet ? 'Voltar a ver e ouvir' : 'Silenciar conversa e voz'}</button>}
     </section>
   );
 }
@@ -53,10 +58,11 @@ function Plate({ s, c, k, open }: { s: Session; c: Controller; k: Side; open: Si
   const f = finalBall(g.mode);
   const balls = grp ? [...remaining(g, grp).sort((a, b) => a - b)] : [];
   const link = s.links.value[id];
+  const mate = st.match?.teams?.[k].map((q) => member(st, q)).find((q) => q && q.id !== id);
   const shown = open.value === k;
   return (
     <button class={`plate p${k}${on ? ' on' : ''}`} aria-expanded={shown} aria-controls={`ficha-${k}`} onClick={() => { open.value = shown ? null : k; }} {...(shown ? {} : tip('Ver detalhes do jogador'))}>
-      <span class="face-wrap"><Avatar photo={s.photos.value[id]} nick={m?.nick ?? '?'} hue={m?.hue ?? 0} size={42} off={m ? !m.online : true} />{link && id !== s.id && <i class={`net ${link.direct ? 'ok' : 'relay'}`} />}</span>
+      <span class={`face-wrap${talking.value.has(id) ? ' talking' : ''}`}><Avatar photo={s.photos.value[id]} nick={m?.nick ?? '?'} hue={m?.hue ?? 0} size={42} off={m ? !m.online : true} />{mate && <span class="mate"><Avatar photo={s.photos.value[mate.id]} nick={mate.nick} hue={mate.hue} size={20} off={!mate.online} /></span>}{link && id !== s.id && <i class={`net ${link.direct ? 'ok' : 'relay'}`} />}</span>
       <span class="who">
         <strong>{m?.nick ?? 'Saiu'}{id === s.id && <em> (você)</em>}</strong>
         <span class="balls">
@@ -102,7 +108,7 @@ export function Scoreboard({ s, c }: { s: Session; c: Controller }) {
     <header class="score" ref={box}>
       <Plate s={s} c={c} k={0} open={open} />
       <div class="mid">
-        {race > 1 && m ? <><Num value={m.wins[0]} /><small>até {race}</small><Num value={m.wins[1]} /></>
+        {st.cup && race === 1 ? <small class="bare">{roundName(st.cup, nextGame(st.cup)?.round ?? st.cup.rounds.length - 2)}</small> : race > 1 && m ? <><Num value={m.wins[0]} /><small>até {race}</small><Num value={m.wins[1]} /></>
           : g.mode === 'bola9' || g.mode === 'brasileira' ? <div class="vez"><small>{g.mode === 'bola9' ? 'menor' : 'da vez'}</small>{lowest(g) < 99 && <Ball id={lowest(g)} mode={g.mode} />}</div>
             : <small class="bare">contra</small>}
       </div>
@@ -120,7 +126,7 @@ export function Status({ s, c }: { s: Session; c: Controller }) {
   const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
   if (v.animating || g.phase === 'over' || st.phase !== 'playing') return null;
   const last = lastShotText(g, name);
-  const mine = c.mySide === g.turn && !g.pending;
+  const mine = c.mySide === g.turn && c.holding && !g.pending, partner = c.mySide === g.turn && !mine;
   const who = g.pending ? g.pending.who : g.turn;
   const auto = autoLevel(member(st, v.players[who]));
   const text = `${g.turn}${objective(g)}${last?.text ?? ''}`;
@@ -129,9 +135,9 @@ export function Status({ s, c }: { s: Session; c: Controller }) {
     <div class="status" aria-live="polite" key={text}>
       {last && <p class={`last ${last.tone}`}>{cap(last.text)}</p>}
       <p class="now">
-        {g.pending && g.pending.who !== c.mySide ? `${cap(name(who))} está decidindo.`
+        {g.pending && !(g.pending.who === c.mySide && c.holding) ? `${cap(name(who))} está decidindo.`
           : mine ? <><b>Sua vez.</b> {objective(g)}{g.inHand && <> {handText(g.inHand)}</>}</>
-            : !g.pending ? <><b>Vez de {name(who)}.</b> {auto ? 'O bot está pensando.' : objective(g)}</> : null}
+            : !g.pending ? <><b>Vez de {name(who)}{partner ? ', da sua dupla' : ''}.</b> {auto ? 'O bot está pensando.' : objective(g)}</> : null}
       </p>
       {aim && !aim.ok && <p class="warn">{aim.text}</p>}
       {aim?.ok && g.mode === 'brasileira' && aim.text.includes('castigo') && <p class="warn soft">{aim.text}</p>}
@@ -179,9 +185,9 @@ export function Controls({ s, c }: { s: Session; c: Controller }) {
 export function Decision({ s, c }: { s: Session; c: Controller }) {
   const v = c.view.value!, p = v.game.pending;
   const head = useRef<HTMLHeadingElement>(null);
-  const shown = !!p && !v.animating && p.who === c.mySide && s.state.value!.phase === 'playing';
+  const shown = !!p && !v.animating && p.who === c.mySide && c.holding && s.state.value!.phase === 'playing';
   useEffect(() => { if (shown) head.current?.focus({ preventScroll: true }); }, [shown]);
-  if (!p || v.animating || p.who !== c.mySide || s.state.value!.phase !== 'playing') return <Leave />;
+  if (!p || v.animating || p.who !== c.mySide || !c.holding || s.state.value!.phase !== 'playing') return <Leave />;
   return (
     <Leave><section class="card decide" role="alertdialog" aria-label="Sua decisão">
       <h2 ref={head} tabIndex={-1}>{DECISIONS[p.kind]}</h2>
@@ -237,30 +243,44 @@ export function Ending({ s, c }: { s: Session; c: Controller }) {
   const left = st.nextAt === null ? 0 : Math.max(0, Math.ceil((st.nextAt - s.now()) / 1000));
   const g: GameState = v.game;
   if (st.phase === 'frameEnd') {
-    const w = g.winner === null ? '' : nickOf(s, v.players[g.winner]);
-    return <Leave><section class="card end" key="frame"><h2>{w} venceu a partida {st.match!.frame}</h2><p>{g.reason ? cap(REASONS[g.reason]) : ''}. Placar: {st.match!.wins.join(' a ')}. Próxima em {left} s.</p></section></Leave>;
+    const w = g.winner === null ? '' : teamOf(st.match!, g.winner).map((q) => nickOf(s, q)).join(' e ');
+    return <Leave><section class="card end" key="frame"><h2>{w} {g.winner !== null && teamOf(st.match!, g.winner).length > 1 ? 'venceram' : 'venceu'} a partida {st.match!.frame}</h2><p>{g.reason ? cap(REASONS[g.reason]) : ''}. Placar: {st.match!.wins.join(' a ')}. Próxima em {left} s.</p></section></Leave>;
   }
   const r = st.result;
   if (!r) return <Leave />;
   const me = s.id;
-  const seated = st.seats.includes(me);
-  const next = st.queue.find((q) => member(st, q)?.online);
+  const seated = st.seats.includes(me) || st.mates.includes(me);
+  const next = nextUp(st);
   const asked = st.rematch.includes(me);
   const queued = st.queue.includes(me);
+  const won = wonBy(r, me), pair = (r.winners?.length ?? 0) > 1, top = st.cup && champion(st.cup), game = st.cup && nextGame(st.cup);
+  const names = r.winners ? r.winners.map((q) => nickOf(s, q)).join(' e ') : nickOf(s, r.winner ?? undefined);
+  const list = (ids: string[]) => ids.map((q) => (q === me ? 'você' : nickOf(s, q))).join(' e ');
+  if (st.cup) {
+    return (
+      <Leave><section class={`card end cup-end${top?.id === me ? ' king' : ''}`}>
+        <h2>{top ? (top.id === me ? 'Você é o campeão!' : `${top.nick} é o campeão!`) : won ? 'Você passou de fase!' : `${names} passou`}</h2>
+        <Bracket s={s} cup={st.cup} />
+        {game && <p class="next">{roundName(st.cup, game.round)}: {st.cup.people[game.a].bot && st.cup.people[game.b].bot ? 'os bots se resolvem e a chave anda' : `${list([st.cup.people[game.a].id])} contra ${list([st.cup.people[game.b].id])}`} em {left} s.</p>}
+        {c.reel.value.length > 0 && <button class="link again" onClick={() => c.showFilm(c.reel.value[0].clip)}><Icon n="replay" size={16} />Rever a última jogada</button>}
+        {top && (s.isHost ? <div class="choices"><button class="primary" onClick={() => s.dispatch({ t: 'endcup' })}><strong>Voltar à preparação</strong><small>Outro campeonato ou outro jogo</small></button></div> : <p class="hint">{nickOf(s, st.host)} pode abrir outra rodada.</p>)}
+      </section></Leave>
+    );
+  }
   return (
-    <Leave><section class={`card end${seated && r.winner && r.winner !== me ? ' lost' : ''}`}>
-      <h2>{!r.winner ? 'Partida encerrada' : r.winner === me ? 'Você venceu!' : `${nickOf(s, r.winner)} venceu`}</h2>
+    <Leave><section class={`card end${seated && r.winner && !won ? ' lost' : ''}`}>
+      <h2>{!r.winner ? 'Partida encerrada' : won ? (pair ? 'Vocês venceram!' : 'Você venceu!') : `${names} ${pair ? 'venceram' : 'venceu'}`}</h2>
       <p>{cap(REASONS[r.reason as keyof typeof REASONS] ?? '')}{g.mode === 'brasileira' ? `, ${g.score[0]} a ${g.score[1]}` : r.wins[0] + r.wins[1] > 1 ? `, ${r.wins[0]} a ${r.wins[1]}` : ''}.</p>
       {st.match && (
         <table class="sum">
-          <thead><tr><th><span class="sr">Número</span></th>{st.match.players.map((p) => <th key={p}>{nickOf(s, p)}</th>)}</tr></thead>
+          <thead><tr><th><span class="sr">Número</span></th>{([0, 1] as Side[]).map((k) => <th key={k}>{teamOf(st.match!, k).map((p) => nickOf(s, p)).join(' e ')}</th>)}</tr></thead>
           <tbody>{([['Encaçapadas', 'potted'], ['Maior sequência', 'best'], ['Faltas', 'fouls'], ['Tacadas', 'shots']] as const).map(([t, q]) => <tr key={q}><th>{t}</th>{st.match!.stats.map((x, i) => <td key={i}>{x[q]}</td>)}</tr>)}</tbody>
         </table>
       )}
-      {next ? <p class="next">{next === me ? 'Você entra' : `${nickOf(s, next)} entra`} contra {r.winner === me ? 'você' : nickOf(s, r.winner ?? undefined)} em {left} s.</p> : null}
+      {next ? <p class="next">{cap(list(next))} {next.length > 1 ? 'entram' : 'entra'}{r.winner ? ` contra ${won ? (pair ? 'vocês' : 'você') : names}` : ''} em {left} s.</p> : null}
       {c.reel.value.length > 0 && <button class="link again" onClick={() => c.showFilm(c.reel.value[0].clip)}><Icon n="replay" size={16} />Rever a última jogada</button>}
       <div class="choices">
-        {seated && !next && <button class="primary" disabled={asked} onClick={() => s.dispatch({ t: 'rematch' })}><strong>{asked ? 'Esperando o adversário' : 'Revanche'}</strong><small>Mesmas regras</small></button>}
+        {seated && !next && <button class="primary" disabled={asked} onClick={() => s.dispatch({ t: 'rematch' })}><strong>{asked ? 'Esperando os outros' : 'Revanche'}</strong><small>Mesmas regras</small></button>}
         {seated && !next && <button onClick={() => s.dispatch({ t: 'stand' })}><strong>Mudar regras</strong><small>Levanta e volta à preparação</small></button>}
         {!seated && <button class={queued ? '' : 'primary'} onClick={() => s.dispatch({ t: 'queue', on: !queued })}><strong>{queued ? 'Sair da fila' : 'Entrar na fila'}</strong><small>{queued ? `Você é o ${st.queue.indexOf(me) + 1}º` : 'Joga contra quem ganhar'}</small></button>}
       </div>

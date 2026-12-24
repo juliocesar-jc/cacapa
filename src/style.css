@@ -372,7 +372,7 @@ button.menu-btn { position: relative; width: 44px; min-height: 44px; padding: 0;
   .bubbles { top: calc(var(--t) + 108px); bottom: auto; left: 50%; translate: -50% 0; width: max-content; max-width: min(300px, calc(100% - 130px)); justify-items: center; } .bubbles p { font-size: 13px; padding: 5px 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; animation: say 4s ease-in forwards; } .bubbles p:not(:last-child) { display: none; }
   /* Música: fica só o vídeo pequeno, abaixo do placar. O resto está no menu. */
   .dock { top: calc(var(--t) + 58px); bottom: auto; left: var(--l); padding: 3px; max-width: 60%; } .dock.idle:not(.big) { display: none; } .dock .video { width: 64px; height: 36px; } .dock:not(.big) :is(.icon, .title) { display: none; }
-  .lobby ~ .dock, .lobby ~ .bubbles { left: var(--l); } .lobby ~ .bubbles { left: 50%; } .lobby ~ .dock:not(.big) { display: none; }
+  .lobby ~ .dock, .lobby ~ .bubbles { left: var(--l); } .lobby ~ .bubbles { display: none; } .lobby ~ .dock:not(.big) { display: none; }
   .card { bottom: calc(var(--b) + 78px); padding: 15px 16px; }
   .netbar { bottom: calc(var(--b) + 80px); }
 }
@@ -503,3 +503,27 @@ dialog { animation: pop .28s var(--out); } dialog::backdrop { animation: fade .2
   .bubbles { bottom: auto; }
   .totals { grid-template-columns: 1fr 1fr; } .badges { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------- duplas e campeonato */
+.side { display: grid; gap: 8px; min-width: 0; } .pairs .seat { min-height: 92px; padding: 8px; gap: 4px; } .pairs .seat .avatar { width: 36px !important; height: 36px !important; font-size: 16px !important; }
+.mate .avatar { width: 18px !important; height: 18px !important; font-size: 9px !important; } .mate { position: absolute; right: -7px; top: -5px; border-radius: 50%; border: 2px solid var(--ink); display: flex; }
+.entrants { display: grid; gap: 10px; } .entrants header { display: flex; justify-content: space-between; align-items: baseline; } .entrants h2 { font-size: 19px; } .entrants header span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.entrants ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .entrants li { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 10px; border-radius: 9px; background: var(--panel-2); min-width: 0; animation: rise .3s var(--out); } .entrants li b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .entrants li.free { background: none; border: 1.5px dashed #f3ecd633; color: var(--muted); }
+.bracket { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px 14px; text-align: left; } .bracket section { display: flex; flex-direction: column; min-width: 0; } .bracket h3 { font-size: 12.5px; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+.bracket ol { list-style: none; margin: 0; padding: 0; flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 8px; } .bracket li { background: var(--panel-2); border-radius: 9px; padding: 4px; display: grid; gap: 2px; border: 1.5px solid transparent; } .bracket li.live { border-color: var(--mustard); }
+.slot { display: flex; align-items: center; gap: 7px; min-height: 28px; padding: 2px 6px; border-radius: 6px; font-size: 13.5px; min-width: 0; transition: opacity .3s, background .3s; } .slot b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .slot i { font-style: normal; color: var(--muted); font-size: 12.5px; } .slot.out { opacity: .45; } .slot.won { background: #ffca4426; } .slot.me b { color: var(--mustard); }
+.champ { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; gap: 8px; justify-content: center; color: var(--mustard); margin: 8px 0 0; }
+.cup-end { width: min(620px, calc(100% - 28px)); max-width: none; } .cup-end.king h2 { color: var(--mustard); }
+.drawer .bracket { grid-auto-flow: row; grid-auto-columns: auto; }
+@media (max-width: 560px) { .bracket.n8 { grid-auto-flow: row; } .bracket.n8 ol { display: grid; grid-template-columns: 1fr 1fr; } .bracket { gap: 6px 8px; } .cup-end { max-height: calc(100% - 150px); overflow-y: auto; } .champ { grid-row: auto; } }
+@media (max-height: 520px) { .cup-end { max-height: calc(100% - 20px); overflow-y: auto; } .bracket ol { gap: 4px; } .slot { min-height: 22px; } }
+
+.opt.wide { grid-template-columns: minmax(0, 1fr); gap: 5px; } .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); } .setup, .seats { min-width: 0; } .seats { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); } .side { align-content: start; } .side > .seat:only-child { height: 100%; }
+/* ------------------------------------------------------------------- voz */
+.voice { background: var(--panel-2); border-radius: 11px; padding: 10px 12px; display: grid; gap: 8px; } .voice header { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .voice h3 { margin: 0; } .voice .row { display: flex; gap: 6px; } .voice .hint { margin: 0; }
+.voice ul { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; } .voice li { display: flex; align-items: center; gap: 7px; padding: 4px 10px 4px 5px; border-radius: 99px; background: #0003; font-size: 13.5px; animation: rise .3s var(--out); } .voice li small { color: var(--muted); } .voice li svg { color: var(--muted); }
+.voice li .avatar, .face-wrap .avatar { transition: box-shadow .16s; } .voice li.talking .avatar, .face-wrap.talking > .avatar { box-shadow: 0 0 0 2.5px #69d28a, 0 0 12px 3px #69d28a80; }
+.mic-btn { position: absolute; left: 66px; bottom: 76px; z-index: 3; width: 46px; min-height: 46px; padding: 0; justify-content: center; background: var(--panel); animation: pop .26s var(--out); transition: box-shadow .16s, color .2s, background .2s; } .mic-btn.shut { color: #ff9b85; } .mic-btn.talking { box-shadow: 0 0 0 2.5px #69d28a, 0 0 14px #69d28a80; } .lobby ~ .mic-btn { left: 484px; }
+@media (max-width: 820px), (max-height: 520px) { .mic-btn, .lobby ~ .mic-btn { left: auto; right: calc(var(--rt) + 52px); top: var(--t); bottom: auto; width: 44px; min-height: 44px; } .room:has(.mic-btn) .score { right: calc(var(--rt) + 102px); } }
+.room:has(.card.end) ~ .toasts { top: auto; bottom: 22px; }
+.install { align-self: flex-start; max-width: 420px; } .install .more { margin: 6px 0 0; }

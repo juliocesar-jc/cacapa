@@ -7,7 +7,7 @@ import { replier } from '../ai/talk';
 import { attachRadio, detachRadio } from '../radio/player';
 import { profile, saveSettings, settings, type Settings } from '../room/profile';
 import type { Session } from '../room/session';
-import { autoLevel, member, sideOf } from '../room/state';
+import { autoLevel, member, sideOf, teamOf } from '../room/state';
 import { exit } from './app';
 import { Avatar, Dialog, Icon, Pick, toast, useTick } from './bits';
 import { Check, percent, SliderRow, tip } from './controls';
@@ -17,9 +17,11 @@ import { Controls, Decision, Ending, muted, Paused, Scoreboard, StalemateAsk, St
 import { InviteDialog } from './invite';
 import { Lobby } from './lobby';
 import { compact, full, leaveFull, Menu, turnScreen, type Item } from './menu';
+import { Bracket } from './cup';
 import { EmoteButton, Emotes } from './emotes';
 import { HistoryDialog, useHistory } from './history';
 import { Leave, useFlip } from './motion';
+import { MicButton, VoicePanel } from './voice';
 import { RadioDock, RadioPanel, Speaker } from './radio';
 import { botTag, MODES, RULES } from './text';
 
@@ -63,7 +65,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
   }, []);
   // Tela pequena: uma decisão ou queda não pode ficar atrás do painel.
   const game = c.view.value?.game;
-  const urgent = !!st && st.phase === 'playing' && ((game?.pending && game.pending.who === c.mySide) || st.match?.pausedAt != null || (st.match?.stalemate.some(Boolean) && sideOf(st, s.id) !== null));
+  const urgent = !!st && st.phase === 'playing' && ((game?.pending && game.pending.who === c.mySide && c.holding) || st.match?.pausedAt != null || (st.match?.stalemate.some(Boolean) && sideOf(st, s.id) !== null));
   const over = !!st && (st.phase === 'result' || st.phase === 'frameEnd');
   useEffect(() => { if ((urgent || over) && compact.value) tab.value = null; }, [!!urgent, over]);
 
@@ -71,7 +73,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
   const inMatch = !!st && sideOf(st, s.id) !== null && (st.phase === 'playing' || st.phase === 'frameEnd');
   const mySide = st ? sideOf(st, s.id) : null;
   const rival = st?.match && mySide !== null ? member(st, st.match.players[mySide ? 0 : 1]) : undefined;
-  const rivalBot = !!autoLevel(rival);
+  const foes = st?.match && mySide !== null ? teamOf(st.match, mySide ? 0 : 1) : [], rivalBot = foes.length > 0 && foes.every((q) => autoLevel(member(st!, q)));
   const alone = st && s.online.value && s.relays.value === 0 && Object.values(s.links.value).every((l) => !l.direct);
 
   useHistory(s, c);
@@ -82,7 +84,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
     ...(st ? [
       ...(playing || compact.value ? [{ id: 'convite', icon: 'qr', name: 'Convidar', hint: 'QR code e link desta mesa', label: true, act: () => { modal.value = 'convite'; } }] : []),
       { id: 'mesa', icon: 'people', name: 'Mesa e fila', hint: 'Quem está na mesa e na fila', count: online, on: tab.value === 'mesa', act: () => open('mesa') },
-      { id: 'chat', icon: 'chat', name: 'Conversa', count: unread, fresh: true, on: tab.value === 'chat', act: () => open('chat') },
+      { id: 'chat', icon: 'chat', name: 'Conversa', hint: 'Conversa e voz', count: unread, fresh: true, on: tab.value === 'chat', act: () => open('chat') },
       { id: 'radio', icon: 'radio', name: 'Rádio', on: tab.value === 'radio', act: () => open('radio') },
       { id: 'regras', icon: 'book', name: 'Regras', hint: 'Regras deste jogo', act: () => { modal.value = 'regras'; } },
     ] satisfies Item[] : []),
@@ -110,6 +112,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
       {alone && <p class="netbar" role="status">Sem conexão. Tentando voltar para a sala.</p>}
 
       {st && playing && <><Emotes s={s} c={c} />{!film && <EmoteButton s={s} c={c} />}</>}
+      {st && <MicButton s={s} />}
       <Menu items={items} />
 
       <RadioDock s={s} yt={yt} onOpen={() => open('radio')} open={tab.value === 'radio'} />
@@ -150,7 +153,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
       )}
       {modal.value === 'desistir' && inMatch && (
         <Dialog title="Desistir da partida?" onClose={() => { modal.value = null; }}>
-          <p>{rival?.nick ?? 'O adversário'} vence na hora. Você continua na sala e pode pedir revanche.</p>
+          <p>{st?.match?.teams ? 'Vale para a dupla inteira: os adversários vencem na hora.' : `${rival?.nick ?? 'O adversário'} vence na hora.`} {st?.cup ? 'Você sai do campeonato, mas continua na sala.' : 'Você continua na sala e pode pedir revanche.'}</p>
           <div class="choices">
             <button class="primary" autoFocus onClick={() => { modal.value = null; }}><strong>Continuar jogando</strong></button>
             <button class="danger" onClick={() => { modal.value = null; s.dispatch({ t: 'concede' }); }}><strong>Desistir</strong></button>
@@ -159,7 +162,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
       )}
       {modal.value === 'sair' && (
         <Dialog title="Sair da mesa?" onClose={() => { modal.value = null; }}>
-          <p>A partida está em andamento. Se você sair, o adversário vence. Para só fechar e voltar depois, feche a aba: seu lugar fica guardado por 3 minutos.</p>
+          <p>A partida está em andamento. {st?.match?.teams ? 'Se você sair, seu parceiro continua sem você.' : st?.cup ? 'Se você sair, está fora do campeonato.' : 'Se você sair, o adversário vence.'} Para só fechar e voltar depois, feche a aba: seu lugar fica guardado por 3 minutos.</p>
           <div class="choices">
             <button class="primary" onClick={() => { modal.value = null; }}><strong>Continuar jogando</strong></button>
             <button onClick={() => { modal.value = null; s.dispatch({ t: 'concede' }); }}><strong>Desistir e ficar</strong><small>Encerra a partida</small></button>
@@ -191,7 +194,7 @@ function Waiting({ s }: { s: Session }) {
 
 function People({ s, ask }: { s: Session; ask: (m: 'convite' | 'impasse' | 'desistir') => void }) {
   const st = s.state.value!;
-  const inQueue = st.queue.includes(s.id), seated = st.seats.includes(s.id);
+  const inQueue = st.queue.includes(s.id), seated = st.seats.includes(s.id) || st.mates.includes(s.id);
   const m = st.match, side = sideOf(st, s.id);
   const queued = useFlip<HTMLOListElement>(st.queue.join());
   const row = (id: string, note: string) => {
@@ -206,15 +209,16 @@ function People({ s, ask }: { s: Session; ask: (m: 'convite' | 'impasse' | 'desi
       </li>
     );
   };
-  const watchers = st.members.filter((q) => !st.seats.includes(q.id) && !st.queue.includes(q.id));
+  const watchers = st.members.filter((q) => !st.seats.includes(q.id) && !st.mates.includes(q.id) && !st.queue.includes(q.id) && !(st.cup && q.bot));
   return (
     <div class="pane">
       <button onClick={() => ask('convite')}><Icon n="qr" />Convidar alguém</button>
       <h3>Na mesa</h3>
-      <ul class="people">{st.seats.map((id) => id && row(id, member(st, id)?.bot ? botTag(member(st, id)!.bot!) : 'Jogando'))}</ul>
+      <ul class="people">{[...st.seats, ...st.mates].map((id) => id && row(id, member(st, id)?.bot ? botTag(member(st, id)!.bot!) : 'Jogando'))}</ul>
+      {st.cup ? <><h3>Campeonato</h3><Bracket s={s} cup={st.cup} />{s.isHost && st.phase === 'result' && <button onClick={() => s.dispatch({ t: 'endcup' })}>Encerrar o campeonato</button>}</> : <>
       <h3>Linha de fora</h3>
-      {st.queue.length ? <ol class="people" ref={queued}>{st.queue.map((id, i) => row(id, i === 0 ? 'Próximo a jogar' : `${i + 1}º da fila`))}</ol> : <p class="hint">Fila vazia. Quem entrar joga contra o vencedor.</p>}
-      {!seated && <button class={inQueue ? '' : 'primary'} onClick={() => s.dispatch({ t: 'queue', on: !inQueue })}>{inQueue ? 'Sair da fila' : 'Entrar na fila'}</button>}
+      {st.queue.length ? <ol class="people" ref={queued}>{st.queue.map((id, i) => row(id, i < (st.config.format === 'duplas' ? 2 : 1) ? 'Próximo a jogar' : `${i + 1}º da fila`))}</ol> : <p class="hint">Fila vazia. {st.config.format === 'duplas' ? 'De dois em dois, a fila joga contra os vencedores.' : 'Quem entrar joga contra o vencedor.'}</p>}
+      {!seated && <button class={inQueue ? '' : 'primary'} onClick={() => s.dispatch({ t: 'queue', on: !inQueue })}>{inQueue ? 'Sair da fila' : 'Entrar na fila'}</button>}</>}
       {watchers.length > 0 && <><h3>Assistindo</h3><ul class="people">{watchers.map((q) => row(q.id, 'Assistindo'))}</ul></>}
       {m && side !== null && st.phase === 'playing' && (
         <div class="match-actions">
@@ -243,6 +247,7 @@ function Chat({ s }: { s: Session }) {
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [last?.id, !!typing]);
   return (
     <div class="pane chat">
+      <VoicePanel s={s} />
       <div class="log" aria-live="polite">
         {chat.length === 0 && <p class="hint">{hasBot ? 'Fale com o bot: ele responde, dá dicas e cai em provocação.' : 'Diga oi para a mesa.'}</p>}
         {chat.map((m) => m.sys ? <p key={m.id} class={`sys${m.at > born.current ? ' fresh' : ''}`}>{m.text}</p> : <p key={m.id} class={m.at > born.current ? 'fresh' : ''}><b style={{ color: `hsl(${m.hue} 70% 72%)` }}>{m.nick}</b> {m.text}</p>)}
@@ -277,6 +282,7 @@ export function SettingsDialog({ s, onClose }: { s: Session; onClose: () => void
       <h3>Som</h3>
       <SliderRow label="Volume das bolas e avisos" value={v.sfx} min={0} max={1} step={0.01} format={percent} onInput={(sfx) => saveSettings({ sfx })}>Bolas e avisos</SliderRow>
       <SliderRow label="Volume da rádio" value={v.music} min={0} max={1} step={0.01} format={percent} onInput={(music) => saveSettings({ music })}>Rádio</SliderRow>
+      <SliderRow label="Volume da voz" value={v.voice} min={0} max={1} step={0.01} format={percent} onInput={(voice) => saveSettings({ voice })}>Voz dos outros</SliderRow>
       <Speaker />
       <h3>Mesa</h3>
       <dl class="opts">
