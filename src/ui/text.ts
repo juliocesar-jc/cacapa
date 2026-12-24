@@ -14,7 +14,7 @@ export const OPTIONS = {
   format: { name: 'Formato', tip: 'Um contra um, duplas ou campeonato.', more: 'Duplas: dois de cada lado, e os parceiros se revezam a cada entrada; quem mata continua. Campeonato: mata-mata de 4 ou 8 na mesma mesa, uma partida por vez; bots ocupam as vagas que sobrarem.' },
   raceTo: { name: 'Vence quem fizer', tip: 'Quantas partidas alguém precisa ganhar para vencer o confronto.', more: 'Com 1, uma partida decide tudo. Com 3, joga-se até alguém ganhar três, e o placar do confronto fica no meio, entre os dois nomes.' },
   clock: { name: 'Tempo por tacada', tip: 'Quanto cada um tem para jogar. Estourar o tempo é falta.', more: 'O relógio só corre com as bolas paradas. Cada jogador pode pedir +30 s uma vez por partida. Na saída há 15 s a mais. Se alguém cair, o relógio para.' },
-  guide: { name: 'Linhas de mira', tip: 'Quanto a mesa mostra sobre o caminho das bolas.', more: 'Completa: o mesmo desenho da parcial, só que generoso; mostra as tabelas da branca, a bola visada até a caçapa ou a tabela e para onde a branca vai depois. Parcial: faixa até a primeira bola ou tabela e duas saídas curtas; o resto é com você. Desligada: nenhuma linha, a mira é o próprio taco. Vale igual para os dois.' },
+  guide: { name: 'Linhas de mira', tip: 'Quanto a mesa mostra sobre o caminho das bolas.', more: 'As três fotos são da mesma tacada. A completa é boa para aprender ou jogar sem compromisso. A parcial mostra o toque, e o resto é com você. A desligada é como na mesa de verdade. Vale igual para todos na partida.' },
   call: { name: 'Cantar caçapa', tip: 'Se é preciso avisar em qual caçapa a bola vai cair.', more: 'Cantar é apontar a caçapa antes de tacar: clique nela na mesa. Se a bola cair em outra, você perde a vez. Na bola decisiva, cair na caçapa errada perde a partida.' },
   breakRule: { name: 'Próxima saída', tip: 'Quem abre a partida seguinte do confronto.', more: 'Alternada: cada um sai uma vez. Do vencedor: quem ganhou a última sai de novo, o que favorece quem está embalado.' },
 } as const;
@@ -24,10 +24,10 @@ export const FORMAT_NAMES: [Format, string, string][] = [
   ['copa4', 'Copa de 4', 'Semifinal e final'],
   ['copa8', 'Copa de 8', 'Quartas, semifinal e final'],
 ];
-export const GUIDES: [Guide, string, string][] = [
-  ['completa', 'Completa', 'Caminho inteiro, tabelas e saída das duas bolas'],
-  ['parcial', 'Parcial', 'Só até a primeira bola ou tabela'],
-  ['desligada', 'Desligada', 'Nenhuma linha: só você e o taco'],
+export const GUIDES: { id: Guide; name: string; line: string; alt: string }[] = [
+  { id: 'completa', name: 'Completa', line: 'Mostra a bola até a caçapa, as tabelas e para onde a branca vai.', alt: 'Faixa da branca até a bola 3, da 3 até a caçapa e o caminho da branca depois do toque' },
+  { id: 'parcial', name: 'Parcial', line: 'Vai até o primeiro toque e só sugere a saída das bolas.', alt: 'Faixa da branca até a bola 3 e duas saídas curtas' },
+  { id: 'desligada', name: 'Desligada', line: 'Nenhuma linha. A mira é o próprio taco.', alt: 'Só o taco apontado para a branca, sem linhas' },
 ];
 
 export const BOTS: Record<BotLevel, string> = { iniciante: 'Iniciante', boteco: 'De boteco', clube: 'De clube', profissional: 'Profissional', baianinho: 'Baianinho de Mauá' };

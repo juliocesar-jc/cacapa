@@ -74,19 +74,24 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
 }
 
 export type Choice<T> = [value: T, label: string, hint?: string];
-export function Pick<T extends string | number>({ value, options, onPick, label, disabled }: { value: T; options: Choice<T>[]; onPick: (v: T) => void; label: string; disabled?: boolean }) {
+/** Setas do teclado num grupo de opções. */
+export function useArrows<T>(values: T[], value: T, onPick: (v: T) => void, disabled?: boolean) {
   const box = useRef<HTMLDivElement>(null);
   const move = (e: KeyboardEvent) => {
     const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (!d || disabled) return;
     e.preventDefault();
     e.stopPropagation();
-    const k = (options.findIndex(([v]) => v === value) + d + options.length) % options.length;
-    onPick(options[k][0]);
+    const k = (values.indexOf(value) + d + values.length) % values.length;
+    onPick(values[k]);
     (box.current!.children[k] as HTMLElement).focus();
   };
+  return { ref: box, onKeyDown: move };
+}
+export function Pick<T extends string | number>({ value, options, onPick, label, disabled }: { value: T; options: Choice<T>[]; onPick: (v: T) => void; label: string; disabled?: boolean }) {
+  const keys = useArrows(options.map(([v]) => v), value, onPick, disabled);
   return (
-    <div class="pick" role="radiogroup" aria-label={label} ref={box} onKeyDown={move}>
+    <div class="pick" role="radiogroup" aria-label={label} {...keys}>
       {options.map(([v, t, h]) => (
         <button key={v} type="button" role="radio" aria-checked={v === value} tabIndex={v === value ? 0 : -1} disabled={disabled} onClick={() => onPick(v)} {...(h ? tip(h) : {})}>{t}</button>
       ))}

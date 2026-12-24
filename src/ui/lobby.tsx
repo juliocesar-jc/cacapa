@@ -8,8 +8,9 @@ import { Avatar, Icon, Pick } from './bits';
 import { Entrants } from './cup';
 import { tip } from './controls';
 import { CuePick, TablePick } from './look';
+import { GuidePick } from './guidepick';
 import { Leave } from './motion';
-import { BOTS, botTag, FORMAT_NAMES, GUIDES, MODES, OPTIONS } from './text';
+import { BOTS, botTag, FORMAT_NAMES, MODES, OPTIONS } from './text';
 
 const LEVEL_TIPS: Record<BotLevel, string> = {
   iniciante: 'Erra bastante e deixa bola fácil', boteco: 'Mata as fáceis, sofre nas longas', clube: 'Joga posição e sabe defender', profissional: 'Quase não erra e pune qualquer vacilo',
@@ -99,7 +100,7 @@ export function Lobby({ s, onRules, onInvite }: { s: Session; onRules: () => voi
           <button class="link howto" onClick={onRules}><Icon n="book" size={16} />Como se joga {MODES[c.mode].name.toLowerCase()}</button>
           <div class="opts">
             <Option k="format" open={open} wide><Pick label="Formato" disabled={off} value={c.format} options={FORMAT_NAMES} onPick={(v) => set({ format: v })} /></Option>
-            <Option k="guide" open={open}><Pick label="Linhas de mira" disabled={off} value={c.guide} options={GUIDES} onPick={(v) => set({ guide: v })} /></Option>
+            <Option k="guide" open={open} wide><GuidePick value={c.guide} disabled={off} onPick={(v) => set({ guide: v })} /></Option>
             <Option k="clock" open={open}><Pick label="Tempo por tacada" disabled={off} value={c.clock} options={[[0, 'Livre'], [30, '30 s'], [45, '45 s'], [60, '60 s'], [90, '90 s']]} onPick={(v) => set({ clock: v })} /></Option>
             <Option k="raceTo" open={open}><Pick label="Partidas para vencer" disabled={off} value={c.raceTo} options={[[1, '1'], [2, '2'], [3, '3'], [5, '5'], [7, '7']]} onPick={(v) => set({ raceTo: v })} /></Option>
             {groups && <Option k="call" open={open}><Pick<CallMode> label="Cantar caçapa" disabled={off} value={c.call} options={[['livre', 'Não', 'Vale onde cair'], ['final', `Só na ${last}`, `Aponte a caçapa só na bola ${last}`], ['todas', 'Sempre', 'Aponte a caçapa em toda tacada']]} onPick={(v) => set({ call: v })} /></Option>}
