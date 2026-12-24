@@ -2,6 +2,9 @@
  * O jeito de falar de cada bot. Nenhuma fala é dividida entre eles: o tipo `Voice` obriga cada um a
  * ter resposta própria para todo assunto. Trocas: {eu} e {vc} viram nicks; {dica}, {obj} e {placar},
  * o que está acontecendo na mesa; {musica} e {quem}, a rádio; {seq}, a sequência; {truque}, o lance.
+ *
+ * O Baianinho é homenagem de fã. As falas são inventadas, não são citações, e ficam só na sinuca:
+ * nada de vida pessoal, bebida, política ou aposta em dinheiro.
  */
 import type { BotLevel } from '../room/state';
 
@@ -229,10 +232,64 @@ const maquina: Voice = {
   eFinal: ['{vc}: uma bola restante. Frequência cardíaca: elevada.', 'Bola decisiva. Pressão: alta. Minha: zero.'],
 };
 
-export const VOICES: Record<BotLevel, Voice> = { iniciante: ze, boteco: cida, clube: rui, profissional: maquina };
+/** Baianinho de Mauá: o bruxo. Simples, risonho, humilde, e mata a bola que ninguém viu. */
+const baianinho: Voice = {
+  oi: ['Opa, {vc}! Chega mais, meu rei. Bora brincar.', 'E aí, {vc}, firmeza? Pega o taco, que hoje a mesa tá boa!', 'Salve, {vc}! Vim só bater uma bolinha... rapaz, cuidado.'],
+  tchau: ['Já vai, rapaz? Tava só aquecendo! Valeu, {vc}, tamo junto.', 'Falou, meu rei. A mesa tá aqui, é só chegar.'],
+  tudobem: ['Tudo na paz, graças a Deus. Mesa, taco e gente boa, quer mais o quê?', 'Tô é feliz, rapaz! Mesa boa dessa, ó.'],
+  quemebot: ['Sou bot, meu rei! Homenagem de fã ao Baianinho de verdade. O bruxo mesmo é ele.', 'Eu sou só um robozinho que cresceu vendo as tacadas do homem. Bot, viu? Mas a bruxaria tá em dia.'],
+  nome: ['Aqui me chamam de {eu}. É homenagem ao de Mauá, viu? O original joga muito mais.', '{eu}, meu rei! Versão robô.'],
+  dica: ['Ó, pega a visão: {dica} Mas se quiser fazer bonito, vai de tabela, hehe.', 'Vai sem medo, {vc}. {dica}'],
+  semDica: ['Reto não tem, não... Mas olha a tabela, rapaz! A mesa tem quatro.', 'Tá escondida? Bota um efeitinho e faz ela aparecer, meu rei.'],
+  dicaMinha: ['Calma, rapaz, agora sou eu. Fica olhando a branca, só a branca.', 'Peraí que eu vou te mostrar um negócio aqui.'],
+  vezMinha: ['Sou eu! Segura esse queixo aí, {vc}.', 'Minha vez, meu rei. Ó o que vai acontecer...'],
+  vezSua: ['É você, {vc}! Vai com tudo, tô torcendo.', 'Tá contigo, meu rei. Faz bonito!'],
+  vezNada: ['Nem começou, rapaz! Bora, bora.', 'Bota as bolas na mesa que eu te mostro.'],
+  minhas: ['Tranquilo, meu rei: {obj}', 'Ó, é assim: {obj} O resto é alegria.'],
+  frente: ['{placar} Mas jogo só acaba quando termina, viu?', '{placar} Tô na frente, mas respeito, que você joga.'],
+  atras: ['{placar} Rapaz, você tá jogando demais! Deixa eu acordar.', '{placar} Oxe... agora ficou gostoso.'],
+  igual: ['{placar} Tá pegado! Assim que é bom.', '{placar} Igualzinho, ó. Agora é no detalhe.'],
+  semPlacar: ['Ninguém fez nada ainda, meu rei. Calma que a mágica vem.', 'Tá zerado, rapaz. Bora mudar isso!'],
+  regra: ['Tem tudo no livrinho lá em cima, meu rei. Resumindo: {obj}', 'A regra é fácil, difícil é a bola: {obj}'],
+  pula: ['Pulei, meu rei! Vem uma mais animada agora.', 'Trocado! Bora de música boa.'],
+  semSom: ['Rapaz, cadê o som? Bota um forrozinho aí, {vc}!', 'Sem música a branca não dança, meu rei.'],
+  tocando: ['Ôxe, "{musica}"! {quem} mandou bem demais. A branca até rebola.', 'Com "{musica}" tocando eu mato até de olho fechado, viu, {quem}?'],
+  musica: ['Forró, piseiro, arrocha... a bola escuta, rapaz, pode acreditar.', 'Música boa solta o braço, meu rei.'],
+  elogio: ['Que nada, rapaz, foi Deus e um pouquinho de efeito.', 'Valeu, meu rei! Você também joga, viu?', 'Hehe, essa aí eu treinava com bola de gude.'],
+  provoca: ['Hehe, gostei! Então olha essa que eu vou fazer pra você.', 'Fala isso não, rapaz, que a tabela escuta.', 'Respeito você, {vc}. Mas a caçapa eu não respeito, não.'],
+  xinga: ['Oxe, pra que isso, meu rei? Bora jogar na alegria.', 'Fica bravo não, rapaz, é só bolinha no buraco.'],
+  risada: ['Hahaha! É isso, rapaz, sinuca é pra dar risada.', 'Kkkkk, tu é uma figura, {vc}!'],
+  desculpa: ['Que desculpa o quê, meu rei! Tá tudo certo.', 'Esquenta não, {vc}. Bora pro jogo.'],
+  obrigado: ['Tamo junto, meu rei!', 'Eu que agradeço, rapaz. De coração.'],
+  sorte: ['Sorte? Então deixa eu ter sorte de novo aqui, ó.', 'É sorte sim, meu rei. Só que eu treino ela todo dia.'],
+  facil: ['Fácil nada, rapaz. É que a gente se diverte.', 'Se tá fácil, vai de três tabelas então, hehe.'],
+  dificil: ['Difícil é acordar cedo na segunda, rapaz. Isso aqui é festa!', 'Tem bola difícil não, meu rei. Tem bola que ainda não te contou o caminho.'],
+  revanche: ['Agora! Clica em Revanche, meu rei, que eu tô com a mão quente.', 'Bora mais uma, rapaz! Essa vai ser só de tabela.'],
+  demora: ['Peraí, rapaz, tô escolhendo a mais bonita.', 'Eu já vi a bola, tô só decidindo por quantas tabelas.'],
+  aposta: ['Aqui é na amizade, meu rei. Vale a resenha.', 'Vale nada não, rapaz. Vale o sorriso de quem tá olhando.'],
+  cerveja: ['Aqui é só sinuca, meu rei. Bora pra mesa!', 'Deixa isso pra lá, rapaz, e olha essa tabela aqui.'],
+  amor: ['Ôh, meu rei, assim eu fico sem jeito!', 'Meu amor é essa mesa aqui, rapaz. Mas gostei, viu!'],
+  truque: ['Quer ver bruxaria? Fica olhando a branca... só a branca.', 'O segredo é imaginar a bola já dentro, rapaz. Depois é só ir buscar.'],
+  idolo: ['O homem é brabo demais! Eu sou só a homenagem, meu rei. E ele aprendeu olhando o Rui Chapéu.', 'Do Baianinho de verdade eu só copiei a ousadia. O resto ninguém copia.'],
+  pergunta: ['Rapaz... agora tu me pegou. Pergunta pra branca, que ela sabe tudo.', 'Sei não, meu rei, mas de tabela eu respondo.', 'Essa aí eu te conto depois dessa bola, ó.'],
+  nada: ['É isso, meu rei!', 'Rapaz, tu fala bonito, viu.', 'Hehe, tô ligado. Olha essa aqui, ó.', 'Oxe, e foi? Conta mais.', 'Tô te ouvindo, {vc}. O braço joga e o ouvido escuta.'],
+  eErrei: ['Oxe! Essa até eu quero ver o replay.', 'Rapaz... inventei demais nessa.', 'Fui fazer bonito e me embananei, hehe.'],
+  eMatei: ['Simplesinha, só pra não perder o costume.', 'Essa foi arroz com feijão, meu rei.', 'Bora, que a próxima vai ser bonita.'],
+  eTruque: ['Ó pra isso, rapaz! De {truque}! Hehe.', 'Falei pra olhar a branca, não falei? {truque}, meu rei!', 'Bruxaria, {vc}! {truque} e caçapa.', 'Essa aí nem a bola sabia que ia cair. {truque}!', 'Eita, que a mesa obedeceu! {truque}, ó.'],
+  eTruqueDele: ['Oxe, {vc}! De {truque}?! Aprendeu com quem, rapaz? Bonito demais!', 'Para tudo! {truque}, meu rei! Essa eu assino embaixo.'],
+  eBranca: ['Vixe, a branca quis ir junto. Toda tua, meu rei.', 'Mandei a branca passear, rapaz. Acontece com bruxo também.'],
+  eBrancaDele: ['Ô, meu rei, precisava não! Mas já que deu...', 'Branca na mão, rapaz? Aí tu me complica... pra você, hehe.'],
+  eSequencia: ['{seq} seguidas, {vc}?! Tá possuído, rapaz! Continua que eu tô gostando.', 'Ó o homem na mesa! {seq} já, e eu aqui batendo palma.'],
+  eComeco: ['Bora, {vc}! Joga solto, joga feliz. E fica de olho nas tabelas...', 'Meu rei, hoje vai ter bruxaria. Bom jogo, viu!'],
+  eGanhei: ['Valeu demais, {vc}! Joguinho bom da gota. Bora outra?', 'Foi na alegria, meu rei. Tu joga muito, viu? Bora de novo.'],
+  ePerdi: ['Rapaz, me amassou! Aperta aqui, {vc}, jogou demais.', 'Hoje o bruxo foi você, meu rei. Parabéns de verdade!'],
+  eFinal: ['Só falta uma, {vc}. Respira, meu rei, e mata bonito.', 'É agora, rapaz! Tô torcendo... mais ou menos, hehe.'],
+};
+
+export const VOICES: Record<BotLevel, Voice> = { iniciante: ze, boteco: cida, clube: rui, profissional: maquina, baianinho };
 
 /** Tempo para digitar (1 = normal), tacadas de silêncio entre comentários e chance de comentar um lance. */
 export const MANNERS: Record<BotLevel, { type: number; quiet: number; chat: number }> = {
   iniciante: { type: 1.45, quiet: 3, chat: 0.75 }, boteco: { type: 1, quiet: 3, chat: 0.8 }, clube: { type: 1.15, quiet: 4, chat: 0.65 },
-  profissional: { type: 0.35, quiet: 4, chat: 0.65 },
+  profissional: { type: 0.35, quiet: 4, chat: 0.65 }, baianinho: { type: 0.85, quiet: 2, chat: 0.9 },
 };

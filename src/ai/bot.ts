@@ -4,9 +4,11 @@
  * O nível muda quanto ele procura e o tremor da mão.
  */
 import type { BallPos, Shot } from '../physics/sim';
-import { rng, inHandArea, isFree, seesBothSides } from '../rules/common';
-import { applyShot, checkShot, cueFloor, geo, legalTargets, needsPocket, onFinal, other, type GameState, type Option, type ShotInput } from '../rules';
+import { simulate } from '../physics/sim';
+import { rng, inHandArea, isFree, readFacts, seesBothSides } from '../rules/common';
+import { applyShot, checkShot, cueFloor, geo, legalTargets, maxElevation, needsPocket, onFinal, other, tableOf, type GameState, type Option, type ShotInput } from '../rules';
 import type { BotLevel } from '../room/state';
+import { ideas, trickOf } from './magic';
 
 interface Skill { angle: number; power: number; tip: number; cands: number; tune: number; safety: number; robust: number; blunder: number }
 const SKILL: Record<BotLevel, Skill> = {
@@ -14,7 +16,10 @@ const SKILL: Record<BotLevel, Skill> = {
   boteco: { angle: 0.0078, power: 0.09, tip: 0.06, cands: 6, tune: 2, safety: 60, robust: 0, blunder: 0.1 },
   clube: { angle: 0.0026, power: 0.05, tip: 0.03, cands: 10, tune: 3, safety: 130, robust: 2, blunder: 0 },
   profissional: { angle: 0.0007, power: 0.02, tip: 0.01, cands: 14, tune: 3, safety: 240, robust: 3, blunder: 0 },
+  baianinho: { angle: 0.0003, power: 0.01, tip: 0.006, cands: 14, tune: 3, safety: 240, robust: 3, blunder: 0 },
 };
+/** Baianinho: valor de jogar bonito, de ficar com outra bola boa e de não deixar uma, e o tempo de procura (ms). */
+const SHOW = 50, POS = 140, RISK = 80, HUNT = 1500;
 
 interface Cand { cue: BallPos; ang: number; dist: number; ease: number; pocket: number; target: number }
 
@@ -150,7 +155,9 @@ export function think(s: GameState, level: BotLevel, seed: number): BotShot {
     const out = applyShot(s, base(shot, cue, pocket)).state;
     return { out, v: value(s, out) };
   };
+  const pool: { shot: Shot; cue: BallPos; pocket: number | null; score: number }[] = [];
   const consider = (shot: Shot, cue: BallPos, pocket: number | null, v: number) => {
+    if (level === 'baianinho') pool.push({ shot, cue, pocket, score: v });
     if (!best || v > best.score) best = { shot, cue, pocket, score: v };
   };
   const cur = s.balls.find((b) => b.id === 0)!;
@@ -231,7 +238,8 @@ export function think(s: GameState, level: BotLevel, seed: number): BotShot {
         consider(sh, c, pot, pot === null ? v - 8 : run(sh, c, pot).v - 8);
       }
     }
-    if (k.robust && best) {
+    if (level === 'baianinho') best = conjure(s, k, cues, pool, r, base) ?? best;
+    else if (k.robust && best) {
       // Média sob o próprio tremor: evita tacada brilhante que quase sempre erra.
       const b0 = best as { shot: Shot; cue: BallPos; pocket: number | null; score: number };
       let v = 0;
@@ -245,6 +253,81 @@ export function think(s: GameState, level: BotLevel, seed: number): BotShot {
   const soft = s.phase === 'break' ? 0.4 : 1;
   const shot = shake(b.shot, { ...k, angle: k.angle * wild * soft }, r);
   return { input: base(shot, b.cue, b.pocket), score: b.score };
+}
+
+/** Quem está na vez tem bola que cai? 1 para tacada franca, menos para apertada ou só com truque, 0 para nada. */
+function chance(s: GameState): number {
+  if (s.inHand) return 1;
+  const cue = s.balls.find((b) => b.id === 0), kind = tableOf(s.mode), targets = legalTargets(s);
+  if (!cue) return 0;
+  const falls = (h: Shot, ball: number, pocket: number) => {
+    const f = readFacts(simulate(kind, s.balls, lifted(s, h, cue)));
+    return !f.scratch && f.firstHit !== null && targets.includes(f.firstHit) && f.potted.some((p) => p.id === ball && p.pocket === pocket);
+  };
+  let best = 0;
+  for (const c of directShots(s, cue, targets).slice(0, 4)) {
+    const speed = Math.min(6, 0.9 * (0.55 + 0.62 * Math.sqrt(c.dist)) * 1.6), step = 0.0035 / Math.max(0.25, c.dist);
+    let n = 0;
+    for (let o = -2; o <= 2; o++) if (falls(mk(c.ang + o * step, speed), c.target, c.pocket)) n++;
+    best = Math.max(best, n >= 3 ? 1 : n * 0.4);
+    if (best === 1) return 1;
+  }
+  if (!best) for (const i of ideas(geo(s.mode), s.balls, cue, targets, false).slice(0, 5)) {
+    for (let q = -3; q <= 3; q++) if (falls(mk(i.ang + (q / 3) * i.sweep, Math.min(7.5, i.speeds[0])), i.ball, i.pocket)) return 0.4;
+  }
+  return best;
+}
+
+interface Plan { shot: Shot; cue: BallPos; pocket: number | null; score: number }
+
+/**
+ * A cabeça do Baianinho: junta as tacadas normais com as de bruxaria, repete cada finalista com o
+ * tremor da própria mão e fica com a melhor média, contando pontos pela beleza. Assim ele escolhe
+ * o truque quando o truque cai, e joga simples quando a partida pede.
+ */
+function conjure(s: GameState, k: Skill, cues: BallPos[], pool: Plan[], r: () => number, base: (h: Shot, c: BallPos, p: number | null) => ShotInput): Plan | null {
+  const g = geo(s.mode), kind = tableOf(s.mode), targets = legalTargets(s), rest = s.balls.filter((b) => b.id !== 0);
+  const steep = maxElevation(s.mode), end = Date.now() + HUNT;
+  const judge = (h: Shot, cue: BallPos, pocket: number | null, deep = false) => {
+    const o = applyShot(s, base(h, cue, pocket)), l = o.state.last!;
+    const t = l.keptTurn && l.potted.length && !l.fouls.length ? trickOf(o.sim, g) : null;
+    let v = value(s, o.state) + (t ? SHOW * t.wow : 0);
+    if (deep && o.state.phase === 'play' && !o.state.pending) v += (o.state.turn === s.turn ? POS : -RISK) * chance(o.state);
+    return v;
+  };
+  const tricks: Plan[] = [];
+  for (const cue of cues.slice(0, 2)) {
+    const balls = [cue, ...rest];
+    for (const i of ideas(g, balls, cue, targets, s.mode === 'bola8' || s.mode === 'bola9').slice(0, 26)) {
+      if (Date.now() > end) break;
+      for (const el of i.els) {
+        if (el > steep) continue;
+        for (const speed of i.speeds) for (const [a, b] of i.tips) {
+          // Varre o ângulo só na física; as regras entram quando a bola cai.
+          let from = 0, run = 0, wide = 0, at = 0;
+          const n = 9;
+          for (let q = -n; q <= n + 1; q++) {
+            const ang = i.ang + (q / n) * i.sweep;
+            const f = q > n ? null : readFacts(simulate(kind, balls, lifted(s, mk(ang, Math.min(7.5, speed), a, b, el), cue)));
+            if (f && !f.scratch && !f.cueOff && f.firstHit !== null && targets.includes(f.firstHit) && f.potted.some((p) => p.id === i.ball && p.pocket === i.pocket)) { if (!run++) from = ang; } else { if (run > wide) { wide = run; at = from + ((run - 1) / 2 / n) * i.sweep; } run = 0; }
+          }
+          if (!wide) continue;
+          const shot = mk(at, Math.min(7.5, speed), a, b, el);
+          tricks.push({ shot, cue, pocket: i.pocket, score: judge(shot, cue, i.pocket) - 40 / wide });
+        }
+      }
+    }
+  }
+  const top = (l: Plan[], n: number) => l.sort((a, b) => b.score - a.score).slice(0, n);
+  let best: Plan | null = null;
+  for (const p of [...top(pool, 14), ...top(tricks, 14)]) {
+    // Aparelho lento: fica com o que já conferiu.
+    if (best && Date.now() > end + HUNT) break;
+    let v = 0;
+    for (let i = 0; i < 9; i++) v += judge(shake(p.shot, k, r), p.cue, p.pocket, true);
+    if (!best || v / 9 > best.score) best = { ...p, score: v / 9 };
+  }
+  return best;
 }
 
 /** Tacada de emergência: aponta para o alvo mais próximo. Sempre aceita pelas regras de mira. */

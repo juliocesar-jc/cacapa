@@ -5,7 +5,7 @@
 import { applyOption, applyShot, applyTimeout, checkShot, endGame, newGame, other, type CallMode, type GameState, type Mode, type Option, type ShotInput, type Side } from '../rules';
 import type { BallPos } from '../physics/sim';
 
-export type BotLevel = 'iniciante' | 'boteco' | 'clube' | 'profissional';
+export type BotLevel = 'iniciante' | 'boteco' | 'clube' | 'profissional' | 'baianinho';
 /** Quanto as linhas de mira mostram: tudo, só até o contato, ou nada. */
 export type Guide = 'completa' | 'parcial' | 'desligada';
 
@@ -364,10 +364,10 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       if (cur && !cur.bot) return 'lugar ocupado';
       if (cur) { s.members = s.members.filter((q) => q.id !== cur.id); s.seats[i.seat] = null; }
       if (i.level) {
-        const names: Record<BotLevel, string> = { iniciante: 'Seu Zé', boteco: 'Dona Cida', clube: 'Rui Clube', profissional: 'A Máquina' };
-        if (!(i.level in names)) return 'nível inválido';
+        const who: Record<BotLevel, [string, number]> = { iniciante: ['Seu Zé', 95], boteco: ['Dona Cida', 330], clube: ['Rui Clube', 160], profissional: ['A Máquina', 210], baianinho: ['Baianinho', 42] };
+        if (!Object.hasOwn(who, i.level)) return 'nível inválido';
         const id = 'bot:' + uid(s);
-        s.members.push({ id, nick: names[i.level], hue: 210, joined: now, online: true, lostAt: null, bot: i.level });
+        s.members.push({ id, nick: who[i.level][0], hue: who[i.level][1], joined: now, online: true, lostAt: null, bot: i.level });
         s.seats[i.seat] = id;
       }
       if (s.phase === 'result') { s.phase = 'lobby'; s.match = null; s.result = null; s.nextAt = null; }

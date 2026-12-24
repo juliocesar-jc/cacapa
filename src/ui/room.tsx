@@ -18,7 +18,7 @@ import { InviteDialog } from './invite';
 import { Lobby } from './lobby';
 import { compact, full, leaveFull, Menu, turnScreen, type Item } from './menu';
 import { RadioDock, RadioPanel, Speaker } from './radio';
-import { BOTS, MODES, RULES } from './text';
+import { botTag, MODES, RULES } from './text';
 
 type Tab = 'mesa' | 'chat' | 'radio';
 type Modal = 'convite' | 'ajustes' | 'regras' | 'ajuda' | 'sair' | 'desistir' | 'impasse' | null;
@@ -194,7 +194,7 @@ function People({ s, ask }: { s: Session; ask: (m: 'convite' | 'impasse' | 'desi
     <div class="pane">
       <button onClick={() => ask('convite')}><Icon n="qr" />Convidar alguém</button>
       <h3>Na mesa</h3>
-      <ul class="people">{st.seats.map((id) => id && row(id, member(st, id)?.bot ? `Bot ${BOTS[member(st, id)!.bot!].toLowerCase()}` : 'Jogando'))}</ul>
+      <ul class="people">{st.seats.map((id) => id && row(id, member(st, id)?.bot ? botTag(member(st, id)!.bot!) : 'Jogando'))}</ul>
       <h3>Linha de fora</h3>
       {st.queue.length ? <ol class="people">{st.queue.map((id, i) => row(id, i === 0 ? 'Próximo a jogar' : `${i + 1}º da fila`))}</ol> : <p class="hint">Fila vazia. Quem entrar joga contra o vencedor.</p>}
       {!seated && <button class={inQueue ? '' : 'primary'} onClick={() => s.dispatch({ t: 'queue', on: !inQueue })}>{inQueue ? 'Sair da fila' : 'Entrar na fila'}</button>}

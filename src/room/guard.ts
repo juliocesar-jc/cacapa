@@ -27,7 +27,7 @@ const side = (v: unknown): Side => one(v, [0, 1] as const);
 const VID = /^[\w-]{11}$/;
 const vid = (v: unknown): string => { if (typeof v !== 'string' || !VID.test(v)) throw new Bad('vídeo'); return v; };
 
-const LEVELS: readonly BotLevel[] = ['iniciante', 'boteco', 'clube', 'profissional'];
+const LEVELS: readonly BotLevel[] = ['iniciante', 'boteco', 'clube', 'profissional', 'baianinho'];
 const FOULS: readonly Foul[] = ['scratch', 'cueOff', 'noHit', 'wrongBall', 'noRail', 'ballOff', 'kitchen', 'timeout', 'illegalBreak', 'oppBall', 'jump', 'twoBalls', 'notTarget', 'castigo'];
 const OPTIONS: readonly Option[] = ['accept', 'kitchen', 'rebreakSelf', 'rebreakOther', 'rebreak', 'spotEight', 'play', 'passBack', 'repeatBreak'];
 const MODES = ['bola8', 'bola9', 'parimpar', 'brasileira'] as const;

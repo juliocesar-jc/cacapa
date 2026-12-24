@@ -5,10 +5,11 @@ import type { Session } from '../room/session';
 import { member, type BotLevel, type Config } from '../room/state';
 import { Avatar, Icon, Pick } from './bits';
 import { tip } from './controls';
-import { BOTS, GUIDES, MODES, OPTIONS } from './text';
+import { BOTS, botTag, GUIDES, MODES, OPTIONS } from './text';
 
 const LEVEL_TIPS: Record<BotLevel, string> = {
   iniciante: 'Erra bastante e deixa bola fácil', boteco: 'Mata as fáceis, sofre nas longas', clube: 'Joga posição e sabe defender', profissional: 'Quase não erra e pune qualquer vacilo',
+  baianinho: 'O mais absurdo de todos: tabela, combinada, curva e salto. Homenagem de fã ao bruxo da sinuca',
 };
 
 function Seat({ s, k }: { s: Session; k: Side }) {
@@ -21,7 +22,7 @@ function Seat({ s, k }: { s: Session; k: Side }) {
     return (
       <div class="seat empty">
         <div class="levels" role="group" aria-label="Nível do bot">
-          {(Object.keys(BOTS) as BotLevel[]).map((l) => <button key={l} aria-pressed={m?.bot === l} onClick={() => { open.value = false; s.dispatch({ t: 'bot', seat: k, level: l }); }} {...tip(LEVEL_TIPS[l])}>{BOTS[l]}</button>)}
+          {(Object.keys(BOTS) as BotLevel[]).map((l) => <button key={l} class={l === 'baianinho' ? 'boss' : ''} aria-pressed={m?.bot === l} onClick={() => { open.value = false; s.dispatch({ t: 'bot', seat: k, level: l }); }} {...tip(LEVEL_TIPS[l])}>{BOTS[l]}</button>)}
           <button class="link" onClick={() => { open.value = false; }}>Voltar</button>
         </div>
       </div>
@@ -31,7 +32,7 @@ function Seat({ s, k }: { s: Session; k: Side }) {
     return (
       <div class="seat">
         <Avatar photo={s.photos.value[m.id]} nick={m.nick} hue={m.hue} size={52} off={!m.online} />
-        <div><strong>{m.nick}</strong><small>{m.bot ? `Bot ${BOTS[m.bot].toLowerCase()}` : m.id === s.id ? 'Você' : m.online ? 'Na mesa' : 'Sem conexão'}</small></div>
+        <div><strong>{m.nick}</strong><small>{m.bot ? botTag(m.bot) : m.id === s.id ? 'Você' : m.online ? 'Na mesa' : 'Sem conexão'}</small></div>
         {m.bot && can && <button class="link" onClick={() => { open.value = true; }}>Trocar nível</button>}
         {m.bot && can && <button class="icon" aria-label="Tirar o bot" onClick={() => s.dispatch({ t: 'bot', seat: k, level: null })} {...tip('Tirar o bot e abrir a vaga')}><Icon n="x" size={16} /></button>}
         {m.id === s.id && <button class="icon" aria-label="Levantar da mesa" onClick={() => s.dispatch({ t: 'stand' })} {...tip('Levantar e só assistir')}><Icon n="x" size={16} /></button>}

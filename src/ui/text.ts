@@ -21,7 +21,8 @@ export const GUIDES: [Guide, string, string][] = [
   ['desligada', 'Desligada', 'Nenhuma linha: só você e o taco'],
 ];
 
-export const BOTS: Record<BotLevel, string> = { iniciante: 'Iniciante', boteco: 'De boteco', clube: 'De clube', profissional: 'Profissional' };
+export const BOTS: Record<BotLevel, string> = { iniciante: 'Iniciante', boteco: 'De boteco', clube: 'De clube', profissional: 'Profissional', baianinho: 'Baianinho de Mauá' };
+export const botTag = (l: BotLevel) => (l === 'baianinho' ? 'Bot Baianinho de Mauá' : `Bot ${BOTS[l].toLowerCase()}`);
 
 export const groupName = (m: Mode, g: Group) => (m === 'parimpar' ? (g === 'a' ? 'ímpares' : 'pares') : g === 'a' ? 'lisas' : 'listradas');
 

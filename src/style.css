@@ -215,6 +215,7 @@ button.spin-mini { flex-direction: column; gap: 6px; width: 92px; min-height: 10
 .seat.empty button { width: 100%; padding-inline: 8px; }
 .levels { display: grid; gap: 4px; width: 100%; }
 .levels button { min-height: 32px; padding: 5px; font-size: 13px; }
+.levels .boss:not([aria-pressed='true']) { border-color: var(--mustard); color: var(--mustard); }
 .vs { color: var(--muted); font-size: 13px; }
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .modes button { flex-direction: column; align-items: flex-start; justify-content: flex-start; text-align: left; gap: 3px; padding: 11px 12px; }
@@ -314,7 +315,7 @@ p.invite-url { font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
 /* telas estreitas */
 @media (max-width: 1180px) {
   .top .wide span, .cams span { display: none; }
-  .score { width: min(620px, calc(100% - 454px)); }
+  .score { width: min(620px, calc(100% - 494px)); }
 }
 @media (max-width: 1080px) { .with-drawer :is(.fine, .help) { display: none; } .cams { top: 66px; } }
 @media (max-width: 960px) and (min-width: 821px) { .score { grid-template-columns: minmax(130px, 1fr) auto minmax(130px, 1fr); } .plate { padding: 7px 9px; gap: 8px; } .more-mark { display: none; } }

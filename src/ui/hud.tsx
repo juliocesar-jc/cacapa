@@ -9,7 +9,7 @@ import { Avatar, Ball, clock, Icon, useTick } from './bits';
 import { tip } from './controls';
 import { compact } from './menu';
 import { FineAim, PowerBar, SpinControl } from './shot';
-import { aimText, BOTS, DECISIONS, groupName, handText, lastShotText, objective, optionText, REASONS } from './text';
+import { aimText, botTag, DECISIONS, groupName, handText, lastShotText, objective, optionText, REASONS } from './text';
 
 const nickOf = (s: Session, id?: string) => member(s.state.value!, id ?? null)?.nick ?? 'Jogador';
 
@@ -25,7 +25,7 @@ function PlayerInfo({ s, c, k }: { s: Session; c: Controller; k: Side }) {
   const link = s.links.value[id];
   const quiet = muted.value.has(id);
   const level = autoLevel(m);
-  const net = !m ? 'Saiu da sala' : m.bot ? `Bot ${BOTS[m.bot].toLowerCase()}` : id === s.id ? 'Você' : !m.online ? (level ? 'Caiu, o bot está jogando' : 'Sem conexão') : !link ? 'Conectando' : link.direct ? `Conexão direta${link.rtt ? `, ${Math.round(link.rtt)} ms` : ''}` : 'Conexão pela reserva, mais lenta';
+  const net = !m ? 'Saiu da sala' : m.bot ? botTag(m.bot) : id === s.id ? 'Você' : !m.online ? (level ? 'Caiu, o bot está jogando' : 'Sem conexão') : !link ? 'Conectando' : link.direct ? `Conexão direta${link.rtt ? `, ${Math.round(link.rtt)} ms` : ''}` : 'Conexão pela reserva, mais lenta';
   return (
     <section class={`ficha p${k}`} id={`ficha-${k}`} aria-label={`Sobre ${m?.nick ?? 'o jogador'}`}>
       <p class="info-net">{link && m?.online && <i class={`net ${link.direct ? 'ok' : 'relay'}`} />}{net}{id === st.host ? ', abriu a mesa' : ''}</p>
