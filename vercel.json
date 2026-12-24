@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
+  "redirects": [
+    { "source": "/(.*)", "has": [{ "type": "host", "value": "cacapa-nu.vercel.app" }], "destination": "https://jogacacapa.vercel.app/$1", "permanent": true }
+  ],
   "headers": [
     {
       "source": "/(.*)",
