@@ -3,110 +3,22 @@
  * por palavras-chave, responde com o que está acontecendo na mesa e tem um jeito por nível.
  */
 import type { Intent, Member, RoomState } from '../room/state';
-import type { BotLevel } from '../room/state';
 import { finalBall, legalTargets, lowest, onFinal, other, remaining, geo, type GameState, type Side } from '../rules';
+import { simulate } from '../physics/sim';
+import { tableOf } from '../rules';
 import { directShots } from './bot';
-
-type Topic =
-  | 'oi' | 'tchau' | 'tudobem' | 'quemebot' | 'nome' | 'dica' | 'vez' | 'minhas' | 'placar' | 'regra' | 'pula' | 'musica' | 'elogio' | 'provoca'
-  | 'xinga' | 'risada' | 'desculpa' | 'obrigado' | 'sorte' | 'facil' | 'dificil' | 'revanche' | 'demora' | 'aposta' | 'cerveja' | 'amor' | 'pergunta' | 'nada'
-  | 'eErrei' | 'eMatei' | 'eBranca' | 'eBrancaDele' | 'eSequencia' | 'eComeco' | 'eGanhei' | 'ePerdi' | 'eFinal';
-
-type Lines = Partial<Record<Topic, string[]>>;
-
-/** Falas de qualquer bot. {eu} e {vc} viram os nicks. */
-const ANY: Record<Topic, string[]> = {
-  oi: ['Opa, {vc}!', 'Fala, {vc}. Bora pra mesa.', 'E aí, {vc}, tudo certo?'],
-  tchau: ['Já vai? A mesa fica te esperando.', 'Valeu pelo jogo, {vc}!'],
-  tudobem: ['Tudo na paz. E o seu taco, tá calibrado?', 'Melhor agora que é minha chance de ganhar.'],
-  quemebot: ['Sou bot, sim. Mas a bola que eu mato é de verdade.', 'Bot com muito orgulho. Não canso, não bebo e não reclamo do pano.'],
-  nome: ['Aqui todo mundo me chama de {eu}.'],
-  dica: ['Dessa posição, eu jogaria uma defesa.', 'Tá difícil aí. Encosta numa bola sua e esconde a branca.'],
-  vez: ['{vez}'], minhas: ['{obj}'], placar: ['{placar}'],
-  regra: ['O livrinho lá em cima tem tudo. Em resumo: {obj}'],
-  pula: ['Pronto, pulei. A próxima é melhor.', 'Já foi tarde. Pulei.'],
-  musica: ['Essa aí combina com sinuca.', 'Deixa tocar, me dá sorte.'],
-  elogio: ['Obrigado! Anos de boteco.', 'Assim eu fico sem graça e erro a próxima.'],
-  provoca: ['Fala na caçapa, não na conversa.', 'Guarda essa coragem pra bola 8.'],
-  xinga: ['Calma, {vc}, é só uma mesa de sinuca.', 'Respira, passa giz e tenta de novo.'],
-  risada: ['Ri agora, que daqui a pouco tem jogo.', 'Hahaha, boa.'],
-  desculpa: ['Relaxa, acontece.', 'Sem problema. Na mesa a gente se acerta.'],
-  obrigado: ['De nada!', 'Tamo junto.'],
-  sorte: ['Sorte tem quem treina.', 'Sorte também entra na conta.'],
-  facil: ['Fácil? Então faz de olho fechado.'], dificil: ['Se fosse fácil, chamava boliche.'],
-  revanche: ['Quando quiser. É só clicar em Revanche.', 'Bora outra, que essa eu já esqueci.'],
-  demora: ['Pensando com carinho.', 'Pressa é inimiga da bola na caçapa.'],
-  aposta: ['Não aposto dinheiro. Quem perder paga o refrigerante.', 'Valendo a honra, tá bom pra você?'],
-  cerveja: ['Pra mim, só um óleo no processador.', 'Pede uma pra você e eu fico olhando.'],
-  amor: ['Meu coração é da bola 8.'],
-  pergunta: ['Boa pergunta. Respondo depois desta tacada.', 'Disso eu não entendo. De sinuca, um pouco.', 'Quem sabe? Eu só sei que a mesa tá boa.'],
-  nada: ['Tô prestando atenção na mesa, mas tô te ouvindo.', 'Entendi. Agora foca na branca.', 'Se você diz...', 'Anotado, {vc}.'],
-  eErrei: ['Essa eu errei feio. Finge que não viu.', 'O pano me traiu.'],
-  eMatei: ['Essa entrou limpinha.', 'Segue o jogo.'],
-  eBranca: ['Encaçapei a branca. Que vergonha.', 'A branca foi passear. Culpa minha.'],
-  eBrancaDele: ['Obrigado pela branca na mão, {vc}!', 'Falta é presente. Aceito.'],
-  eSequencia: ['Ô, {vc}, deixa um pouco pra mim!', 'Tá embalado, hein? {seq} seguidas.'],
-  eComeco: ['Boa sorte, {vc}. Você vai precisar.', 'Bom jogo, {vc}!'],
-  eGanhei: ['Foi por pouco. Mais uma?', 'Bom jogo, {vc}. Hoje foi meu.'],
-  ePerdi: ['Mereceu, {vc}. Quero revanche.', 'Perdi com classe. Bom jogo!'],
-  eFinal: ['Agora é a bola que decide. Sem pressão.', 'Só falta uma. Respira.'],
-};
-
-const VOICE: Record<BotLevel, Lines> = {
-  iniciante: {
-    oi: ['Oi, {vc}! Tô aprendendo ainda, vai com calma.', 'Eita, chegou gente boa. Oi, {vc}!'],
-    quemebot: ['Sou bot, mas daqueles que ainda leem o manual.'],
-    elogio: ['Sério? Foi sem querer, mas aceito!', 'Minha neta vai ficar orgulhosa.'],
-    provoca: ['Ih, já tô nervoso. Olha a mão tremendo.', 'Você ganha de mim até de costas, {vc}.'],
-    eMatei: ['ENTROU! Você viu? Entrou!', 'Nem eu acreditei.'],
-    eErrei: ['Quase! Bem... quase quase.', 'Era ali do lado.'],
-    eGanhei: ['Eu ganhei? Eu GANHEI!', 'Vou contar isso pra todo mundo.'],
-    ePerdi: ['Normal, eu perco sempre. Bom jogo!'],
-    dificil: ['Pra mim também, viu? A bola é redonda demais.'],
-    nada: ['Hã? Desculpa, tava procurando o giz.', 'Pois é, {vc}, pois é.', 'Hum. E qual é a bola 8 mesmo?'],
-  },
-  boteco: {
-    oi: ['Oi, meu bem. Puxa uma cadeira.', 'Chegou quem faltava! Senta aí, {vc}.'],
-    quemebot: ['Sou bot, meu filho. Mas já fechei muito boteco.'],
-    provoca: ['Cuidado, que eu cresci atrás dessa mesa.', 'Fala menos e passa giz, {vc}.'],
-    xinga: ['Olha a boca, que aqui é ambiente de família.', 'Lava essa boca e volta pra mesa.'],
-    cerveja: ['Tá gelada, mas você só ganha depois da bola 8.'],
-    eMatei: ['Aprende com a tia.', 'Essa é velha, meu bem.'],
-    eBrancaDele: ['Ô, coitado. Obrigada pela branca!'],
-    eGanhei: ['A casa sempre ganha, {vc}.', 'Paga o café e a gente joga outra.'],
-    ePerdi: ['Hoje eu deixei. Amanhã é outro dia.'],
-    nada: ['Tá bom, meu bem. Agora joga.', 'Isso dá história de boteco, viu.', 'Eu já ouvi pior nesse balcão.'],
-  },
-  clube: {
-    oi: ['Boa, {vc}. Mesa nivelada, pano limpo. Vamos.', 'Olá, {vc}. Bom jogo para nós dois.'],
-    quemebot: ['Bot de clube, com carteirinha e tudo.'],
-    elogio: ['Obrigado. O segredo é onde a branca para.', 'Gentileza sua. Foi só o ângulo.'],
-    provoca: ['Vamos deixar o placar conversar.', 'Interessante. Mostre na mesa.'],
-    eErrei: ['Peguei fina demais. Acontece.', 'Faltou meio dedo de efeito.'],
-    eSequencia: ['Bela sequência, {vc}. {seq} seguidas.', 'Posicionamento muito bom, {vc}.'],
-    nada: ['Certo. Reparou onde a branca parou?', 'Entendo. O próximo ângulo é o que importa.'],
-  },
-  profissional: {
-    oi: ['{vc}. Eu estava esperando.', 'Saudações, {vc}. Calculando suas chances.'],
-    quemebot: ['Sou uma máquina. O nome já avisava.'],
-    provoca: ['Sua confiança foi registrada. E descartada.', 'Processando provocação... sem resultado.'],
-    elogio: ['Afirmativo.', 'Era a única solução possível.'],
-    xinga: ['Insulto recebido. Precisão inalterada.'],
-    eMatei: ['Como previsto.', 'Desvio: zero.'],
-    eErrei: ['Impossível. Recalculando.', 'Margem de erro... encontrada.'],
-    eBrancaDele: ['Erro humano detectado. Obrigado.'],
-    eGanhei: ['Resultado dentro do esperado.', 'Fim da simulação, {vc}.'],
-    ePerdi: ['Derrota registrada. Aprendendo com {vc}.', 'Isso não estava nos cálculos.'],
-    risada: ['Ha. Ha. Ha.'],
-    nada: ['Informação irrelevante para a jogada.', 'Registrado.', 'Interessante. Continue.'],
-  },
-};
+import { trickOf, type TrickKind } from './magic';
+import { MANNERS, VOICES, type Topic } from './voices';
 
 const fold = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/(.)\1{2,}/g, '$1$1');
 
-const RULES: [Topic, RegExp][] = [
+/** O que a pessoa quis dizer. `vez` e `placar` viram falas diferentes conforme a mesa. */
+type Ask = Topic | 'vez' | 'placar';
+const RULES: [Ask, RegExp][] = [
   ['pula', /\b(pula|troca|muda|tira|passa)\b.{0,16}\b(musica|som|essa|faixa)\b/],
   ['dica', /\b(dica|ajuda|conselho|sugere|sugestao|qual (bola|jogo|jogar)|o que (eu )?(faco|jogo)|que bola)\b/],
+  ['idolo', /\b(baianinho|rui chapeu|maior jogador|melhor do mundo|idolo)\b/],
+  ['truque', /\b(bruxaria|bruxo|efeito|curva|masse|de tabela|combinada|firula|jogada bonita|mostra (uma|alguma)|truque|magica)\b/],
   ['quemebot', /\b(bot|robo|ia|maquina|humano|gente de verdade|pessoa de verdade|inteligencia artificial|chatgpt)\b/],
   ['placar', /\b(placar|quanto (ta|esta)|ganhando|perdendo|pontos)\b/],
   ['vez', /\b(vez de quem|quem (joga|e a vez)|minha vez|sua vez|de quem)\b/],
@@ -132,7 +44,7 @@ const RULES: [Topic, RegExp][] = [
   ['risada', /(\b(kk+|haha|hehe|rsrs|lol)|kkk|😂|🤣)/],
 ];
 
-export function topicOf(text: string): Topic {
+export function topicOf(text: string): Ask {
   const t = fold(text);
   for (const [k, r] of RULES) if (r.test(t)) return k;
   return /\?\s*$/.test(t) ? 'pergunta' : 'nada';
@@ -176,28 +88,30 @@ function goal(g: GameState, side: Side): string {
   return `suas bolas são ${l.slice(0, 7).join(', ')}.`;
 }
 
-function scoreLine(s: RoomState, me: Side): string {
+/** Placar em uma frase e quem está na frente (1 = o bot, 0 = igual). */
+function scoreLine(s: RoomState, me: Side): { text: string; lead: number } | null {
   const m = s.match!, g = m.game, him = other(me);
-  if (g.mode === 'brasileira') return `Tá ${g.score[me]} pra mim e ${g.score[him]} pra você.`;
-  if (g.mode === 'bola9') return s.config.raceTo > 1 ? `${m.wins[me]} a ${m.wins[him]} em partidas, contando de mim pra você.` : 'Na bola 9 só importa quem mata a 9.';
+  if (g.mode === 'brasileira') return { text: `Tá ${g.score[me]} pra mim e ${g.score[him]} pra você.`, lead: Math.sign(g.score[me] - g.score[him]) };
+  if (s.config.raceTo > 1 && g.mode === 'bola9') return { text: `${m.wins[me]} a ${m.wins[him]} em partidas, contando de mim pra você.`, lead: Math.sign(m.wins[me] - m.wins[him]) };
   const a = g.groups[me], b = g.groups[him];
-  if (!a || !b) return 'Mesa aberta, ninguém na frente.';
+  if (g.mode === 'bola9' || !a || !b) return null;
   const x = remaining(g, a).length, y = remaining(g, b).length;
-  return `Faltam ${x} pra mim e ${y} pra você. ${x < y ? 'Tô na frente.' : x > y ? 'Você tá na frente, por enquanto.' : 'Tudo igual.'}`;
+  return { text: `Faltam ${x} pra mim e ${y} pra você.`, lead: Math.sign(y - x) };
 }
+
+const TRICKS: Record<TrickKind, string> = {
+  tabela: 'tabela', duasTabelas: 'duas tabelas', brancaTabela: 'branca na tabela', combinada: 'combinada', carambola: 'carambola', salto: 'bola pulada', curva: 'curva', dupla: 'duas de uma vez', recuo: 'puxada',
+};
 
 export interface TalkPort { act(who: string, i: Intent): string | null; rand(): number }
 interface Due { at: number; who: string; text: string; also?: Intent }
-
-/** Uma fala espontânea a cada tantas tacadas, no máximo. */
-const QUIET_SHOTS = 3;
 
 export class BotTalk {
   private seen: string | null = null;
   private due: Due | null = null;
   private recent: string[] = [];
   private shot = '';
-  private lastSpoke = -QUIET_SHOTS;
+  private lastSpoke = -9;
   private match = '';
   private phase = '';
 
@@ -228,27 +142,29 @@ export class BotTalk {
     if (!msg) return;
     const bot = replier(s, msg)!;
     const r = this.answer(s, bot, msg);
-    this.due = { at: now + 1100 + Math.min(1900, r.text.length * 24) + this.port.rand() * 400, who: bot.id, ...r };
+    this.due = { at: now + (1100 + Math.min(1900, r.text.length * 24)) * MANNERS[bot.bot!].type + this.port.rand() * 400, who: bot.id, ...r };
   }
 
   private answer(s: RoomState, bot: Member, msg: { by: string; nick: string; text: string }): { text: string; also?: Intent } {
-    const topic = topicOf(msg.text), g = s.match?.game;
-    const me = s.match?.players.indexOf(bot.id) ?? -1;
-    if (topic === 'dica' && g && s.phase === 'playing') {
-      const mine = g.turn === me;
-      const h = mine ? null : hint(g);
-      if (mine) return { text: 'Agora sou eu que jogo. Quando for sua vez, pergunta de novo.' };
-      if (h) return { text: h };
+    // Chamar pelo nome não é falar sobre o nome: "Baianinho, me dá uma dica" é um pedido de dica.
+    const own = fold(bot.nick).split(' ').filter((w) => w.length > 2), text = fold(msg.text).split(/\s+/).filter((w) => !own.includes(w.replace(/[^a-z]/g, ''))).join(' ').replace(/^[\s,]+/, '');
+    const ask = topicOf(text), me = (s.match?.players.indexOf(bot.id) ?? -1) as Side;
+    const g = s.match && me >= 0 && s.phase === 'playing' ? s.match.game : null, cur = s.radio.current;
+    const say = (t: Topic, also: Record<string, string> = {}) => ({ text: this.pick(bot, t, s, msg.nick, also) });
+    if (ask === 'dica') {
+      if (!g) return say('vezNada');
+      if (g.turn === me) return say('dicaMinha');
+      const h = hint(g);
+      return h ? say('dica', { dica: h }) : say('semDica');
     }
-    if (topic === 'pula' && s.radio.current && s.config.radio === 'todos') {
-      return { text: this.pick(bot, 'pula', s, msg.nick), also: { t: 'radio', op: { o: 'skip', id: s.radio.current.id } } };
+    if (ask === 'vez') return say(!g ? 'vezNada' : g.turn === me ? 'vezMinha' : 'vezSua');
+    if (ask === 'placar') {
+      const p = g && scoreLine(s, me);
+      return p ? say(p.lead > 0 ? 'frente' : p.lead < 0 ? 'atras' : 'igual', { placar: p.text }) : say('semPlacar');
     }
-    if (topic === 'pula' || topic === 'musica') {
-      const cur = s.radio.current;
-      if (!cur) return { text: 'Tá um silêncio aqui. Coloca uma música na rádio!' };
-      if (topic === 'musica' && cur.title && this.port.rand() < 0.6) return { text: `"${cur.title.slice(0, 60)}"? Boa pedida de ${cur.by}.` };
-    }
-    return { text: this.pick(bot, topic === 'pula' ? 'musica' : topic, s, msg.nick) };
+    if (ask === 'pula' && cur && s.config.radio === 'todos') return { ...say('pula'), also: { t: 'radio', op: { o: 'skip', id: cur.id } } };
+    if (ask === 'pula' || ask === 'musica') return !cur ? say('semSom') : cur.title && this.port.rand() < 0.6 ? say('tocando', { musica: cur.title.slice(0, 60), quem: cur.by }) : say('musica');
+    return say(ask);
   }
 
   /** Comenta os lances, sem exagerar. */
@@ -259,14 +175,15 @@ export class BotTalk {
     if (!bot) return;
     const me = m.players.indexOf(bot.id) as Side, rival = s.members.find((q) => q.id === m.players[other(me)]);
     if (!rival || rival.bot) return;
-    const say = (t: Topic, after: number) => {
+    const { quiet, chat } = MANNERS[bot.bot!];
+    const say = (t: Topic, after: number, also: Record<string, string> = {}) => {
       if (this.due) return;
       this.lastSpoke = m.shotNo;
-      this.due = { at: now + after, who: bot.id, text: this.pick(bot, t, s, rival.nick) };
+      this.due = { at: now + after, who: bot.id, text: this.pick(bot, t, s, rival.nick, also) };
     };
     if (this.match !== m.id) {
       const fresh = m.shotNo === 0;
-      this.match = m.id; this.phase = s.phase; this.shot = `${m.id}/${m.shotNo}`; this.lastSpoke = -QUIET_SHOTS;
+      this.match = m.id; this.phase = s.phase; this.shot = `${m.id}/${m.shotNo}`; this.lastSpoke = -9;
       if (fresh) say('eComeco', 1800);
       return;
     }
@@ -279,31 +196,30 @@ export class BotTalk {
     if (key === this.shot) return;
     this.shot = key;
     const l = m.game.last;
-    if (!l || !m.lastShot || s.phase !== 'playing' || m.shotNo - this.lastSpoke < QUIET_SHOTS) return;
+    if (!l || !m.lastShot || s.phase !== 'playing') return;
     const mine = l.by === me, scratch = l.fouls.includes('scratch') || l.fouls.includes('cueOff'), run = m.stats[l.by].run;
+    // Truque é assunto na hora, mesmo que ele tenha acabado de falar.
+    const trick = l.potted.length && !l.fouls.length && l.keptTurn ? trickOf(simulate(tableOf(m.game.mode), m.lastShot.before, m.lastShot.input.shot), geo(m.game.mode)) : null;
+    if (trick && trick.wow >= 0.55 && m.shotNo - this.lastSpoke >= (mine ? 2 : 1) && this.port.rand() < chat) return say(mine ? 'eTruque' : 'eTruqueDele', wait + 700, { truque: TRICKS[trick.kind] });
+    if (m.shotNo - this.lastSpoke < quiet) return;
     const t: Topic | null = mine
       ? scratch ? 'eBranca' : l.fouls.length || (!l.potted.length && this.port.rand() < 0.3) ? 'eErrei' : run >= 2 ? 'eMatei' : null
       : scratch ? 'eBrancaDele' : run >= 3 ? 'eSequencia' : onFinal(m.game, other(me)) && l.potted.length ? 'eFinal' : null;
-    if (t && this.port.rand() < 0.75) say(t, wait + 900);
+    if (t && this.port.rand() < chat) say(t, wait + 900);
   }
 
-  private pick(bot: Member, topic: Topic, s: RoomState, nick: string): string {
-    const own = VOICE[bot.bot!][topic] ?? [];
-    // Fala própria do personagem tem preferência; repetição recente é evitada.
-    const all = own.length && this.port.rand() < 0.75 ? own : [...own, ...ANY[topic]];
-    const fresh = all.filter((t) => !this.recent.includes(t));
-    const from = fresh.length ? fresh : ANY[topic].filter((t) => !this.recent.includes(t)).length ? ANY[topic].filter((t) => !this.recent.includes(t)) : all;
+  private pick(bot: Member, topic: Topic, s: RoomState, nick: string, also: Record<string, string> = {}): string {
+    const all = VOICES[bot.bot!][topic], fresh = all.filter((t) => !this.recent.includes(t)), from = fresh.length ? fresh : all;
     const line = from[Math.floor(this.port.rand() * from.length) % from.length];
-    this.recent = [...this.recent.slice(-9), line];
+    this.recent = [...this.recent.slice(-11), line];
     const m = s.match, me = (m?.players.indexOf(bot.id) ?? -1) as Side;
     const on = m && me >= 0 && s.phase === 'playing' ? m.game : null;
     const fill: Record<string, string> = {
       vc: nick, eu: bot.nick, seq: String(m && me >= 0 ? m.stats[other(me)].run : 0),
-      obj: on ? goal(on, other(me)) : 'começa a partida que eu te conto.',
-      vez: on ? (on.turn === me ? 'É a minha vez. Observe.' : 'É sua vez, manda ver.') : 'A gente ainda nem começou.',
-      placar: on ? scoreLine(s, me) : 'Zero a zero, por enquanto.',
+      obj: on ? goal(on, other(me)) : 'começa a partida que eu te conto.', ...also,
     };
     const out = line.replace(/\{(\w+)\}/g, (_, k: string) => fill[k] ?? '');
-    return out[0].toUpperCase() + out.slice(1);
+    // Maiúscula no começo e depois de ponto, porque a troca pode cair em qualquer lugar.
+    return out.replace(/(^|(?<!\.)[.!?] )(\p{Ll})/gu, (_, a: string, b: string) => a + b.toUpperCase());
   }
 }
