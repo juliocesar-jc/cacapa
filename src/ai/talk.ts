@@ -3,6 +3,7 @@
  * por palavras-chave, responde com o que está acontecendo na mesa e tem um jeito por nível.
  */
 import type { Intent, Member, RoomState } from '../room/state';
+import { sideOf, teamOf, wonBy } from '../room/state';
 import { finalBall, legalTargets, lowest, onFinal, other, remaining, geo, type GameState, type Side } from '../rules';
 import { simulate } from '../physics/sim';
 import { tableOf } from '../rules';
@@ -50,7 +51,7 @@ export function topicOf(text: string): Ask {
   return /\?\s*$/.test(t) ? 'pergunta' : 'nada';
 }
 
-const bots = (s: RoomState) => s.members.filter((m) => m.bot && s.seats.includes(m.id));
+const bots = (s: RoomState) => s.members.filter((m) => m.bot && (s.seats.includes(m.id) || s.mates.includes(m.id)));
 
 /** Bot que deve responder a esta mensagem, ou null. Vale também para o "digitando" na tela. */
 export function replier(s: RoomState, msg: { by: string; text: string; sys?: boolean }): Member | null {
@@ -148,7 +149,7 @@ export class BotTalk {
   private answer(s: RoomState, bot: Member, msg: { by: string; nick: string; text: string }): { text: string; also?: Intent } {
     // Chamar pelo nome não é falar sobre o nome: "Baianinho, me dá uma dica" é um pedido de dica.
     const own = fold(bot.nick).split(' ').filter((w) => w.length > 2), text = fold(msg.text).split(/\s+/).filter((w) => !own.includes(w.replace(/[^a-z]/g, ''))).join(' ').replace(/^[\s,]+/, '');
-    const ask = topicOf(text), me = (s.match?.players.indexOf(bot.id) ?? -1) as Side;
+    const ask = topicOf(text), me = (sideOf(s, bot.id) ?? -1) as Side;
     const g = s.match && me >= 0 && s.phase === 'playing' ? s.match.game : null, cur = s.radio.current;
     const say = (t: Topic, also: Record<string, string> = {}) => ({ text: this.pick(bot, t, s, msg.nick, also) });
     if (ask === 'dica') {
@@ -171,10 +172,10 @@ export class BotTalk {
   private watch(s: RoomState, now: number) {
     const m = s.match;
     if (!m) { this.match = ''; this.phase = s.phase; return; }
-    const bot = bots(s).find((b) => m.players.includes(b.id));
+    const bot = bots(s).find((b) => sideOf(s, b.id) !== null);
     if (!bot) return;
-    const me = m.players.indexOf(bot.id) as Side, rival = s.members.find((q) => q.id === m.players[other(me)]);
-    if (!rival || rival.bot) return;
+    const me = sideOf(s, bot.id)!, rival = teamOf(m, other(me)).map((id) => s.members.find((q) => q.id === id)).find((q) => q && !q.bot);
+    if (!rival) return;
     const { quiet, chat } = MANNERS[bot.bot!];
     const say = (t: Topic, after: number, also: Record<string, string> = {}) => {
       if (this.due) return;
@@ -190,13 +191,15 @@ export class BotTalk {
     const wait = m.lastShot ? Math.max(0, m.lastShot.at + m.lastShot.dur - now) : 0;
     if (this.phase !== s.phase) {
       this.phase = s.phase;
-      if (s.phase === 'result' && s.result?.winner) { this.due = null; say(s.result.winner === bot.id ? 'eGanhei' : 'ePerdi', wait + 2200); }
+      if (s.phase === 'result' && s.result?.winner) { this.due = null; say(wonBy(s.result, bot.id) ? 'eGanhei' : 'ePerdi', wait + 2200); }
     }
     const key = `${m.id}/${m.shotNo}`;
     if (key === this.shot) return;
     this.shot = key;
     const l = m.game.last;
     if (!l || !m.lastShot || s.phase !== 'playing') return;
+    // Lance do parceiro não é dele: deixa quieto.
+    if (m.lastShot.who && l.by === me && m.lastShot.who !== bot.id) return;
     const mine = l.by === me, scratch = l.fouls.includes('scratch') || l.fouls.includes('cueOff'), run = m.stats[l.by].run;
     // Truque é assunto na hora, mesmo que ele tenha acabado de falar.
     const trick = l.potted.length && !l.fouls.length && l.keptTurn ? trickOf(simulate(tableOf(m.game.mode), m.lastShot.before, m.lastShot.input.shot), geo(m.game.mode)) : null;
@@ -212,7 +215,7 @@ export class BotTalk {
     const all = VOICES[bot.bot!][topic], fresh = all.filter((t) => !this.recent.includes(t)), from = fresh.length ? fresh : all;
     const line = from[Math.floor(this.port.rand() * from.length) % from.length];
     this.recent = [...this.recent.slice(-11), line];
-    const m = s.match, me = (m?.players.indexOf(bot.id) ?? -1) as Side;
+    const m = s.match, me = (sideOf(s, bot.id) ?? -1) as Side;
     const on = m && me >= 0 && s.phase === 'playing' ? m.game : null;
     const fill: Record<string, string> = {
       vc: nick, eu: bot.nick, seq: String(m && me >= 0 ? m.stats[other(me)].run : 0),

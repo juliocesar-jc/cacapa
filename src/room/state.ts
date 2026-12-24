@@ -3,6 +3,7 @@
  * distribui o estado inteiro. Qualquer outro tem a cópia completa e pode assumir.
  */
 import { applyOption, applyShot, applyTimeout, checkShot, endGame, newGame, other, type CallMode, type GameState, type Mode, type Option, type ShotInput, type Side } from '../rules';
+import { botDuel, champion, cupSize, drawCup, FILL, FORMATS, nextGame, roundName, settleGame, type Cup, type CupPerson, type Format } from './cup';
 import type { BallPos } from '../physics/sim';
 import { CLOTH_LIST, CUE_LIST, HALL_LIST, type Cloth, type Hall, type PlayerCue } from '../render/look';
 
@@ -29,6 +30,8 @@ export interface Member {
 }
 
 export interface Config {
+  /** Um contra um, duplas ou campeonato. */
+  format: Format;
   mode: Mode;
   call: CallMode;
   raceTo: number;
@@ -43,7 +46,7 @@ export interface Config {
   hall: Hall;
 }
 
-export interface LastShot { no: number; by: Side; before: BallPos[]; input: ShotInput; at: number; dur: number }
+export interface LastShot { no: number; by: Side; /** Quem tacou, nas duplas. */ who?: string; before: BallPos[]; input: ShotInput; at: number; dur: number }
 
 /** Números da partida atual, por jogador. */
 export interface Stats { shots: number; potted: number; fouls: number; run: number; best: number; time: number }
@@ -51,7 +54,9 @@ const noStats = (): Stats => ({ shots: 0, potted: 0, fouls: 0, run: 0, best: 0, 
 
 export interface Match {
   id: string;
+  /** Quem joga por cada lado. Nas duplas, quem está com a vez de tacar. */
   players: [string, string];
+  teams?: [string[], string[]];
   wins: [number, number];
   frame: number;
   game: GameState;
@@ -67,7 +72,7 @@ export interface Match {
   turnAt: number;
 }
 
-export interface Result { winner: string | null; loser: string | null; reason: string; at: number; wins: [number, number]; players: [string, string] }
+export interface Result { winner: string | null; loser: string | null; reason: string; at: number; wins: [number, number]; players: [string, string]; /** Todos do lado que venceu, nas duplas. */ winners?: string[] }
 
 export interface Track { id: string; vid: string; title: string; by: string; from?: string; dur: number }
 export interface Radio {
@@ -88,6 +93,9 @@ export interface RoomState {
   config: Config;
   members: Member[];
   seats: [string | null, string | null];
+  /** Parceiros de quem está sentado, só nas duplas. */
+  mates: [string | null, string | null];
+  cup: Cup | null;
   queue: string[];
   phase: 'lobby' | 'playing' | 'frameEnd' | 'result';
   match: Match | null;
@@ -105,10 +113,11 @@ export interface RoomState {
 export type Intent =
   | { t: 'join'; nick: string; hue: number; cue?: PlayerCue }
   | { t: 'leave' }
-  | { t: 'sit'; seat: Side }
+  | { t: 'sit'; seat: Side; mate?: boolean }
   | { t: 'stand' }
   | { t: 'queue'; on: boolean }
-  | { t: 'bot'; seat: Side; level: BotLevel | null }
+  | { t: 'bot'; seat: Side; level: BotLevel | null; mate?: boolean }
+  | { t: 'endcup' }
   | { t: 'config'; patch: Partial<Config> }
   | { t: 'start' }
   | { t: 'shot'; match: string; no: number; input: ShotInput }
@@ -136,7 +145,7 @@ export type RadioOp =
   | { o: 'ended'; id: string }
   | { o: 'error'; id: string; code: number };
 
-export const DEFAULT_CONFIG: Config = { mode: 'bola8', call: 'final', raceTo: 1, clock: 60, guide: 'parcial', breakRule: 'alternate', radio: 'todos', botTalk: true, cloth: 'verde', hall: 'boteco' };
+export const DEFAULT_CONFIG: Config = { format: 'solo', mode: 'bola8', call: 'final', raceTo: 1, clock: 60, guide: 'parcial', breakRule: 'alternate', radio: 'todos', botTalk: true, cloth: 'verde', hall: 'boteco' };
 export const CLAIM_AFTER = 45_000;
 export const AUTO_WO = 180_000;
 export const FRAME_PAUSE = 8_000;
@@ -149,16 +158,36 @@ const MAX_PER_USER = 40;
 export function newRoom(code: string, host: string, now: number): RoomState {
   void now;
   return {
-    code, epoch: 1, rev: 1, host, config: { ...DEFAULT_CONFIG }, members: [], seats: [null, null], queue: [], phase: 'lobby',
+    code, epoch: 1, rev: 1, host, config: { ...DEFAULT_CONFIG }, members: [], seats: [null, null], mates: [null, null], cup: null, queue: [], phase: 'lobby',
     match: null, result: null, nextAt: null, rematch: [], radio: { queue: [], current: null, startedAt: 0, pausedAt: null }, chat: [], seq: 1, banned: [],
   };
 }
 
 export const member = (s: RoomState, id: string | null) => (id ? s.members.find((m) => m.id === id) : undefined);
+/** De que lado a pessoa está, tacando agora ou esperando o parceiro. */
 export const sideOf = (s: RoomState, id: string): Side | null => {
-  const p = s.match?.players;
+  const p = s.match?.players, t = s.match?.teams;
+  if (t) return t[0].includes(id) ? 0 : t[1].includes(id) ? 1 : null;
   return p?.[0] === id ? 0 : p?.[1] === id ? 1 : null;
 };
+export const teamOf = (m: Match, side: Side): string[] => m.teams?.[side] ?? [m.players[side]];
+export const wonBy = (r: Result, id: string) => (r.winners ? r.winners.includes(id) : r.winner === id);
+export const isCup = (s: RoomState) => cupSize(s.config.format) > 0;
+/** Todos os lugares da mesa, na ordem em que se enchem. */
+const places = (s: RoomState): (string | null)[] => (s.config.format === 'duplas' ? [...s.seats, ...s.mates] : [...s.seats]);
+const seatedNow = (s: RoomState, id: string) => s.seats.includes(id) || s.mates.includes(id);
+function put(s: RoomState, k: number, id: string | null) { if (k < 2) s.seats[k as Side] = id; else s.mates[(k - 2) as Side] = id; }
+function lift(s: RoomState, id: string) { for (const l of [s.seats, s.mates]) for (const k of [0, 1] as Side[]) if (l[k] === id) l[k] = null; }
+export const ready = (s: RoomState) => (isCup(s) ? entrants(s).length > 0 : places(s).every(Boolean));
+/** Inscritos do campeonato: quem está sentado e depois a fila, até encher a chave. */
+export const entrants = (s: RoomState): string[] => [...s.seats, ...s.queue].filter((id): id is string => !!id && !!member(s, id)?.online).slice(0, cupSize(s.config.format));
+/** O próximo desafio da linha de fora: uma pessoa ou, nas duplas, duas. */
+export function nextUp(s: RoomState): string[] | null {
+  if (s.cup) return null;
+  const n = s.config.format === 'duplas' ? 2 : 1, l = s.queue.filter((id) => member(s, id)?.online).slice(0, n);
+  return l.length === n ? l : null;
+}
+function toLobby(s: RoomState) { s.phase = 'lobby'; s.match = null; s.result = null; s.nextAt = null; s.rematch = []; }
 const uid = (s: RoomState) => `${s.epoch}.${s.seq++}`;
 
 /** Quem de fato joga por um lado: o bot do assento ou o substituto. */
@@ -189,12 +218,13 @@ function startMatch(s: RoomState, now: number, seed: number, keepId?: string) {
     id: uid(s) + '-' + (seed >>> 0).toString(36), players: [a, b], wins: [0, 0], frame: 1,
     game: newGame(s.config.mode, s.config.call, breaker, seed >>> 0), shotNo: 0, lastShot: null, deadline: null, pausedAt: null,
     stalemate: [false, false], extension: [false, false], stats: [noStats(), noStats()], turnAt: now + 1500,
+    ...(s.config.format === 'duplas' && s.mates[0] && s.mates[1] ? { teams: [[a, s.mates[0]], [b, s.mates[1]]] as [string[], string[]] } : {}),
   };
   s.phase = 'playing';
   s.result = null;
   s.nextAt = null;
   s.rematch = [];
-  s.queue = s.queue.filter((q) => q !== a && q !== b);
+  s.queue = s.queue.filter((q) => !seatedNow(s, q));
   resetClock(s, now + 1500);
 }
 
@@ -203,46 +233,146 @@ function finishMatch(s: RoomState, winner: Side | null, reason: string, now: num
   if (!m) return;
   const w = winner === null ? null : m.players[winner];
   const l = winner === null ? null : m.players[other(winner)];
-  s.result = { winner: w, loser: l, reason, at: now + delay, wins: [...m.wins], players: [...m.players] };
+  s.result = { winner: w, loser: l, reason, at: now + delay, wins: [...m.wins], players: [...m.players], ...(m.teams && winner !== null ? { winners: [...m.teams[winner]] } : {}) };
   s.phase = 'result';
   m.deadline = null;
   m.pausedAt = null;
   s.rematch = [];
   s.nextAt = null;
-  if (w) for (const id of m.players) {
+  const all = [...teamOf(m, 0), ...teamOf(m, 1)], names = (k: Side) => teamOf(m, k).map((id) => member(s, id)?.nick ?? '?').join(' e ');
+  if (w) for (const id of all) {
     const q = member(s, id);
     if (!q) continue;
     q.played = (q.played ?? 0) + 1;
-    if (id === w) q.won = (q.won ?? 0) + 1;
+    if (teamOf(m, winner!).includes(id)) q.won = (q.won ?? 0) + 1;
   }
-  if (w) say(s, `${member(s, w)?.nick ?? '?'} venceu ${member(s, l)?.nick ?? '?'}`, now + delay);
+  if (w) say(s, `${names(winner!)} ${teamOf(m, winner!).length > 1 ? 'venceram' : 'venceu'} ${names(other(winner!))}`, now + delay);
+  if (s.cup) advanceCup(s, winner, now + delay);
   scheduleNext(s, now + delay);
 }
 
-function nextInQueue(s: RoomState): string | null {
-  return s.queue.find((id) => member(s, id)?.online) ?? null;
+/** A partida de agora na chave, e quem passa. Sem vencedor (os dois sumiram), passa o primeiro. */
+function advanceCup(s: RoomState, winner: Side | null, now: number) {
+  const c = s.cup!, g = nextGame(c), m = s.match;
+  if (!g || !m) return;
+  const won = m.players[winner ?? 0];
+  settleGame(c, g, c.people[g.b].id === won ? g.b : g.a);
+  const top = champion(c);
+  if (top) say(s, `${top.nick} é o campeão!`, now + 400);
+}
+
+/** Começa a próxima partida da chave. Resolve no caminho o que não precisa de mesa. */
+function cupNext(s: RoomState, now: number, rand: () => number) {
+  const c = s.cup;
+  if (!c) return;
+  for (let g = nextGame(c); g; g = nextGame(c)) {
+    const a = c.people[g.a], b = c.people[g.b], here = (p: CupPerson) => !!member(s, p.id)?.online;
+    const pass = !here(a) || !here(b) ? (here(b) ? g.b : g.a) : a.bot && b.bot ? (botDuel(a, b, rand()) ? g.a : g.b) : null;
+    if (pass !== null) {
+      const w = pass === g.a ? a : b, l = pass === g.a ? b : a;
+      settleGame(c, g, pass);
+      say(s, `${roundName(c, g.round)}: ${w.nick} passou por ${l.nick}${here(a) && here(b) ? '' : ', que não estava na mesa'}`, now);
+      continue;
+    }
+    s.seats = [a.id, b.id];
+    say(s, `${roundName(c, g.round)}: ${a.nick} contra ${b.nick}`, now);
+    startMatch(s, now, Math.floor(rand() * 4294967296));
+    return;
+  }
+  // Acabou sem mais ninguém para jogar.
+  const top = champion(c);
+  if (top) say(s, `${top.nick} é o campeão!`, now);
+  s.phase = 'result';
+  s.nextAt = null;
+  s.result ??= { winner: top?.id ?? null, loser: null, reason: 'final', at: now, wins: [0, 0], players: [s.seats[0] ?? top!.id, s.seats[1] ?? top!.id] };
+}
+
+function startCup(s: RoomState, now: number, rand: () => number) {
+  const size = cupSize(s.config.format), people: CupPerson[] = [], used = new Set<string>();
+  const add = (m: Member) => { people.push({ id: m.id, nick: m.nick, hue: m.hue, ...(m.bot ? { bot: m.bot } : {}) }); used.add(m.nick); };
+  for (const id of entrants(s)) add(member(s, id)!);
+  for (const [level, nick, hue] of FILL) {
+    if (people.length >= size) break;
+    if (used.has(nick)) continue;
+    const m: Member = { id: 'bot:' + uid(s), nick, hue, joined: now, online: true, lostAt: null, bot: level };
+    s.members.push(m);
+    add(m);
+  }
+  s.cup = drawCup(people, rand);
+  s.queue = [];
+  say(s, `Campeonato de ${size}: a chave foi sorteada`, now);
+  cupNext(s, now, rand);
+}
+
+/** Desmonta a chave: saem os bots e as pessoas voltam aos lugares. */
+function endCup(s: RoomState) {
+  s.cup = null;
+  s.members = s.members.filter((m) => !m.bot);
+  s.seats = [null, null];
+  s.queue = [];
+  toLobby(s);
+  settlePlaces(s, s.members.filter((m) => m.online).sort((a, b) => a.joined - b.joined).map((m) => m.id));
+}
+
+/** Senta as pessoas nos lugares vazios, na ordem; quem sobra vai para a fila. */
+function settlePlaces(s: RoomState, ids: string[]) {
+  for (const id of ids) {
+    if (seatedNow(s, id) || s.queue.includes(id)) continue;
+    const k = places(s).indexOf(null);
+    if (k >= 0) put(s, k, id); else s.queue.push(id);
+  }
 }
 
 function scheduleNext(s: RoomState, now: number) {
-  if (s.phase === 'result') s.nextAt = nextInQueue(s) ? now + NEXT_CHALLENGER : null;
+  if (s.phase === 'result' && s.cup) { s.nextAt = nextGame(s.cup) ? now + NEXT_CHALLENGER : null; return; }
+  if (s.phase === 'result') s.nextAt = nextUp(s) ? now + NEXT_CHALLENGER : null;
 }
 
-/** Linha de fora: o vencedor fica, o perdedor vai para o fim da fila. */
+/** Linha de fora: o vencedor fica, o perdedor vai para o fim da fila. Nas duplas, de dois em dois. */
 function rotate(s: RoomState, now: number, seed: number) {
-  const challenger = nextInQueue(s);
-  if (!challenger || !s.result) return;
-  const { winner, loser } = s.result;
-  s.queue = s.queue.filter((q) => q !== challenger);
-  const keep = winner && member(s, winner) ? winner : null;
-  const li = loser && s.seats[1] === loser ? 1 : loser && s.seats[0] === loser ? 0 : s.seats[0] === keep ? 1 : 0;
-  const lm = member(s, loser);
-  if (lm?.bot) s.members = s.members.filter((m) => m.id !== lm.id);
-  else if (lm?.online) s.queue.push(lm.id);
-  s.seats[li] = challenger;
-  if (!keep) s.seats[1 - li] = null;
-  say(s, `${member(s, challenger)?.nick} entrou na mesa`, now);
-  if (s.seats[0] && s.seats[1]) startMatch(s, now, seed, keep ?? undefined);
-  else { s.phase = 'lobby'; s.match = null; s.result = null; s.nextAt = null; }
+  const fresh = nextUp(s), r = s.result, m = s.match;
+  if (!fresh || !r) return;
+  s.queue = s.queue.filter((q) => !fresh.includes(q));
+  const win: Side | null = r.winner === null || !m ? null : m.players[0] === r.winner || !!m.teams?.[0].includes(r.winner) ? 0 : 1;
+  const pairs = ([0, 1] as Side[]).map((k) => [s.seats[k], ...(s.config.format === 'duplas' ? [s.mates[k]] : [])]);
+  // Fica o lado que venceu, se ainda tem todo mundo; senão, o primeiro lado inteiro.
+  const whole = (k: Side) => pairs[k].every((id) => id && member(s, id));
+  const keep: Side | null = win !== null && whole(win) ? win : null;
+  const out: Side = keep === null ? (pairs[0].some((id) => !id) ? 0 : 1) : other(keep);
+  const leave = keep === null ? [...pairs[0], ...pairs[1]] : pairs[out];
+  const stay = keep === null && win !== null ? pairs[win].filter((id): id is string => !!id && !!member(s, id)) : [];
+  for (const id of leave) {
+    if (!id || stay.includes(id)) continue;
+    const q = member(s, id);
+    if (q?.bot) s.members = s.members.filter((x) => x.id !== id);
+    else if (q?.online) s.queue.push(id);
+  }
+  if (keep === null) { s.seats = [null, null]; s.mates = [null, null]; }
+  const k = keep === null ? 0 : out;
+  s.seats[k] = fresh[0];
+  if (s.config.format === 'duplas') s.mates[k] = fresh[1];
+  for (const id of fresh) say(s, `${member(s, id)?.nick} entrou na mesa`, now);
+  if (keep === null) settlePlaces(s, stay);
+  // Se ainda falta alguém (o vencedor saiu, ou só um da dupla), a própria fila completa.
+  while (places(s).includes(null)) {
+    const id = s.queue.find((q) => member(s, q)?.online);
+    if (!id) break;
+    s.queue = s.queue.filter((q) => q !== id);
+    put(s, places(s).indexOf(null), id);
+  }
+  if (ready(s)) startMatch(s, now, seed, keep === null ? undefined : s.seats[keep] ?? undefined);
+  else toLobby(s);
+}
+
+/** Nas duplas, os parceiros se revezam: quem acabou de jogar passa a vez para o outro. */
+function passCue(s: RoomState, side: Side) {
+  const m = s.match, t = m?.teams?.[side];
+  if (!m || !t) return;
+  const at = t.indexOf(m.players[side]);
+  for (let i = 1; i <= t.length; i++) {
+    const id = t[(at + i) % t.length], q = member(s, id);
+    if (q && (q.online || q.auto || q.bot)) { m.players[side] = id; return; }
+  }
 }
 
 function afterGame(s: RoomState, now: number, dur: number) {
@@ -276,15 +406,19 @@ function nextFrame(s: RoomState, now: number, seed: number) {
 function removeMember(s: RoomState, id: string, now: number, why: string) {
   const m = member(s, id);
   if (!m) return;
-  const side = sideOf(s, id);
-  if (side !== null && (s.phase === 'playing' || s.phase === 'frameEnd')) {
+  const side = sideOf(s, id), live = s.phase === 'playing' || s.phase === 'frameEnd', team = side !== null ? s.match?.teams?.[side] : undefined;
+  // Nas duplas, quem fica continua jogando sozinho por aquele lado.
+  if (live && side !== null && team && team.some((q) => q !== id && member(s, q)?.online)) {
+    if (s.match!.players[side] === id) passCue(s, side);
+    s.match!.teams![side] = team.filter((q) => q !== id);
+  } else if (live && side !== null) {
     if (s.phase === 'playing') s.match!.game = endGame(s.match!.game, other(side), 'walkover');
     finishMatch(s, other(side), 'walkover', now);
   }
   s.members = s.members.filter((q) => q.id !== id);
   s.queue = s.queue.filter((q) => q !== id);
   s.rematch = s.rematch.filter((q) => q !== id);
-  for (const k of [0, 1] as Side[]) if (s.seats[k] === id) s.seats[k] = null;
+  lift(s, id);
   if (!m.bot) say(s, `${m.nick} ${why}`, now);
   if (s.phase === 'result') scheduleNext(s, now);
 }
@@ -313,8 +447,8 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       if (s.members.filter((q) => !q.bot).length >= 16) return 'sala cheia';
       s.members.push({ id: from, nick, hue, joined: now, online: true, lostAt: null, ...cue });
       if (s.phase === 'lobby') {
-        const free = s.seats[0] === null ? 0 : s.seats[1] === null ? 1 : -1;
-        if (free >= 0) s.seats[free as Side] = from;
+        const free = places(s).indexOf(null);
+        if (free >= 0) put(s, free, from); else if (isCup(s)) s.queue.push(from);
       }
       say(s, `${nick} entrou`, now);
       return null;
@@ -334,62 +468,76 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       s.epoch++;
       return null;
     }
+    case 'endcup':
+      if (from !== s.host) return 'só o anfitrião encerra o campeonato';
+      if (!s.cup) return null;
+      if (s.phase === 'playing' || s.phase === 'frameEnd') return 'espere a partida acabar';
+      endCup(s);
+      return null;
     case 'sit': {
+      if (s.cup) return 'campeonato em andamento';
       if (s.phase !== 'lobby' && s.phase !== 'result') return 'partida em andamento';
-      if (s.seats[i.seat] !== null) return 'lugar ocupado';
-      const cur = s.seats.indexOf(from);
-      if (cur >= 0) s.seats[cur as Side] = null;
-      s.seats[i.seat] = from;
+      if (i.mate && s.config.format !== 'duplas') return 'só nas duplas';
+      const k = i.seat + (i.mate ? 2 : 0);
+      if (places(s)[k]) return 'lugar ocupado';
+      lift(s, from);
+      put(s, k, from);
       s.queue = s.queue.filter((q) => q !== from);
-      if (s.phase === 'result') { s.phase = 'lobby'; s.match = null; s.result = null; s.nextAt = null; }
+      if (s.phase === 'result') toLobby(s);
       return null;
     }
     case 'stand': {
-      const k = s.seats.indexOf(from);
-      if (k < 0) return null;
+      if (!seatedNow(s, from)) return null;
+      if (s.cup) return 'campeonato em andamento';
       if (s.phase === 'playing' || s.phase === 'frameEnd') return 'desista da partida para levantar';
-      s.seats[k as Side] = null;
-      if (s.phase === 'result') { s.phase = 'lobby'; s.match = null; s.result = null; s.nextAt = null; }
+      lift(s, from);
+      if (s.phase === 'result') toLobby(s);
       return null;
     }
     case 'queue':
+      if (s.cup) return 'campeonato em andamento';
       s.queue = s.queue.filter((q) => q !== from);
       if (i.on) {
-        if (s.seats.includes(from) && s.phase !== 'result') return 'você já está na mesa';
-        const free = s.phase === 'lobby' ? s.seats.indexOf(null) : -1;
-        if (free >= 0) s.seats[free as Side] = from;
+        if (seatedNow(s, from) && s.phase !== 'result') return 'você já está na mesa';
+        const free = s.phase === 'lobby' ? places(s).indexOf(null) : -1;
+        if (free >= 0) put(s, free, from);
         else s.queue.push(from);
       }
       if (s.phase === 'result') {
-        if (!nextInQueue(s)) s.nextAt = null;
+        if (!nextUp(s)) s.nextAt = null;
         else s.nextAt ??= now + NEXT_CHALLENGER;
       }
       return null;
     case 'bot': {
-      if (from !== s.host && !s.seats.includes(from)) return 'só quem está na mesa pode chamar o bot';
+      if (s.cup) return 'campeonato em andamento';
+      if (from !== s.host && !seatedNow(s, from)) return 'só quem está na mesa pode chamar o bot';
+      if (i.mate && s.config.format !== 'duplas') return 'só nas duplas';
       if (s.phase === 'playing' || s.phase === 'frameEnd') return 'partida em andamento';
-      const cur = member(s, s.seats[i.seat]);
+      const spot = i.seat + (i.mate ? 2 : 0), cur = member(s, places(s)[spot]);
       if (cur && !cur.bot) return 'lugar ocupado';
-      if (cur) { s.members = s.members.filter((q) => q.id !== cur.id); s.seats[i.seat] = null; }
+      if (cur) { s.members = s.members.filter((q) => q.id !== cur.id); put(s, spot, null); }
       if (i.level) {
         const who: Record<BotLevel, [string, number]> = { iniciante: ['Seu Zé', 95], boteco: ['Dona Cida', 330], clube: ['Rui Clube', 160], profissional: ['A Máquina', 210], baianinho: ['Baianinho', 42] };
         if (!Object.hasOwn(who, i.level)) return 'nível inválido';
         const id = 'bot:' + uid(s);
-        s.members.push({ id, nick: who[i.level][0], hue: who[i.level][1], joined: now, online: true, lostAt: null, bot: i.level });
-        s.seats[i.seat] = id;
+        const same = [who[i.level], ...FILL.filter((f) => f[0] === i.level).map((f) => [f[1], f[2]] as [string, number])];
+        const [nick, hue] = same.find(([n]) => !s.members.some((q) => q.nick === n)) ?? [`${who[i.level][0]} 2`, who[i.level][1]];
+        s.members.push({ id, nick, hue, joined: now, online: true, lostAt: null, bot: i.level });
+        put(s, spot, id);
       }
-      if (s.phase === 'result') { s.phase = 'lobby'; s.match = null; s.result = null; s.nextAt = null; }
+      if (s.phase === 'result') toLobby(s);
       return null;
     }
     case 'config': {
       if (from !== s.host) return 'só o anfitrião muda as regras';
       const p = i.patch;
-      const locked = s.phase === 'playing' || s.phase === 'frameEnd';
+      const locked = s.phase === 'playing' || s.phase === 'frameEnd' || !!s.cup;
       const c = { ...s.config };
       if (typeof p.botTalk === 'boolean') c.botTalk = p.botTalk;
       if (p.radio === 'todos' || p.radio === 'anfitriao') c.radio = p.radio;
       if (p.guide && ['completa', 'parcial', 'desligada'].includes(p.guide) && !locked) c.guide = p.guide;
       if (!locked) {
+        if (p.format && FORMATS.includes(p.format)) c.format = p.format;
         if (p.mode && ['bola8', 'bola9', 'parimpar', 'brasileira'].includes(p.mode)) c.mode = p.mode;
         if (p.call && ['livre', 'final', 'todas'].includes(p.call)) c.call = p.call;
         if (p.raceTo && [1, 2, 3, 5, 7].includes(p.raceTo)) c.raceTo = p.raceTo;
@@ -398,26 +546,41 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
         if (p.hall && HALL_LIST.includes(p.hall)) c.hall = p.hall;
         if (p.breakRule === 'winner' || p.breakRule === 'alternate') c.breakRule = p.breakRule;
       }
+      const changed = c.format !== s.config.format;
       s.config = c;
+      if (changed) {
+        if (s.phase === 'result') toLobby(s);
+        // Parceiros sem lugar vão para a frente da fila; a sala nova enche os lugares que abriu.
+        const loose = c.format === 'duplas' ? [] : s.mates.filter((id): id is string => !!id && !member(s, id)?.bot);
+        if (c.format !== 'duplas') { s.members = s.members.filter((q) => !q.bot || !s.mates.includes(q.id)); s.mates = [null, null]; }
+        const wait = [...loose, ...s.queue];
+        s.queue = [];
+        settlePlaces(s, wait);
+        if (cupSize(c.format)) settlePlaces(s, s.members.filter((q) => q.online && !q.bot).map((q) => q.id));
+      }
       return null;
     }
     case 'start':
       if (s.phase !== 'lobby') return 'já começou';
-      if (!s.seats.includes(from) && from !== s.host) return 'só quem está na mesa pode começar';
-      if (!s.seats[0] || !s.seats[1]) return 'falta um jogador';
-      if (s.seats.some((q) => !member(s, q)?.online)) return 'um jogador está sem conexão';
+      if (!seatedNow(s, from) && from !== s.host) return 'só quem está na mesa pode começar';
+      if (isCup(s)) { if (!ready(s)) return 'falta gente'; startCup(s, now, rand); return null; }
+      if (!ready(s)) return s.config.format === 'duplas' ? 'faltam jogadores' : 'falta um jogador';
+      if (places(s).some((q) => !member(s, q)?.online)) return 'um jogador está sem conexão';
       startMatch(s, now, seed());
       return null;
     case 'shot': {
       if (!m || s.phase !== 'playing' || i.match !== m.id || i.no !== m.shotNo + 1) return 'tacada fora de hora';
       if (side === null) return 'você está assistindo';
+      if (m.players[side] !== from) return 'agora é a vez do seu parceiro';
       return playShot(s, side, i.input, now);
     }
     case 'option': {
       if (!m || s.phase !== 'playing' || i.match !== m.id || i.no !== m.shotNo) return 'decisão fora de hora';
       if (side === null) return 'você está assistindo';
+      if (m.players[side] !== from) return 'agora é a vez do seu parceiro';
       const g = applyOption(m.game, side, i.opt);
       if (!g) return 'opção indisponível';
+      if (g.turn !== side && g.phase !== 'over') passCue(s, side);
       m.game = g;
       m.shotNo++;
       m.lastShot = null;
@@ -443,7 +606,8 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       if (m.stalemate[side]) return null;
       m.stalemate[side] = true;
       if (!m.stalemate[other(side)]) say(s, `${me!.nick} propôs impasse`, now);
-      if (autoLevel(member(s, m.players[other(side)]))) m.stalemate[other(side)] = true;
+      // Bot aceita sempre; numa dupla com gente, quem decide é a pessoa.
+      if (teamOf(m, other(side)).every((id) => autoLevel(member(s, id)))) m.stalemate[other(side)] = true;
       if (m.stalemate[0] && m.stalemate[1]) {
         // Impasse: quem deu a saída repete.
         m.game = newGame(m.game.mode, m.game.call, m.game.breaker, seed());
@@ -457,29 +621,29 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       }
       return null;
     case 'extend':
-      if (!m || side === null || m.deadline === null || m.game.turn !== side || m.extension[side]) return 'extensão indisponível';
+      if (!m || side === null || m.deadline === null || m.game.turn !== side || m.extension[side] || m.players[side] !== from) return 'extensão indisponível';
       m.extension[side] = true;
       m.deadline += 30000;
       return null;
     case 'rematch': {
-      if (s.phase !== 'result' || !s.seats.includes(from)) return 'indisponível';
-      if (nextInQueue(s)) return 'há gente na fila: o próximo desafiante entra';
+      if (s.phase !== 'result' || s.cup || !seatedNow(s, from)) return 'indisponível';
+      if (!ready(s)) return 'falta gente para a revanche';
+      if (nextUp(s)) return 'há gente na fila: o próximo desafiante entra';
       if (!s.rematch.includes(from)) s.rematch.push(from);
-      const ready = s.seats.every((q) => q && (s.rematch.includes(q) || member(s, q)?.bot));
-      if (ready) startMatch(s, now, seed());
+      if (places(s).every((q) => q && (s.rematch.includes(q) || member(s, q)?.bot))) startMatch(s, now, seed());
       return null;
     }
     case 'claim': {
       if (!m || side === null || (s.phase !== 'playing' && s.phase !== 'frameEnd')) return 'indisponível';
-      const o = member(s, m.players[other(side)]);
-      if (o?.online || (o?.lostAt && now - o.lostAt < CLAIM_AFTER)) return 'espere mais um pouco';
+      const foes = teamOf(m, other(side)).map((id) => member(s, id));
+      if (foes.some((o) => o?.online || (o?.lostAt && now - o.lostAt < CLAIM_AFTER))) return 'espere mais um pouco';
       walkover(s, side, now);
       return null;
     }
     case 'sub': {
       if (!m || side === null) return 'indisponível';
       const o = member(s, m.players[other(side)]);
-      if (!o || o.online || o.bot) return 'o adversário está na mesa';
+      if (!o || o.online || o.bot || teamOf(m, other(side)).some((id) => member(s, id)?.online)) return 'o adversário está na mesa';
       o.auto = i.level;
       say(s, `Um bot joga no lugar de ${o.nick} até a volta`, now);
       unpause(s, now);
@@ -517,7 +681,9 @@ export function playShot(s: RoomState, side: Side, input: ShotInput, now: number
   const dur = out.sim.duration * 1000;
   m.game = out.state;
   m.shotNo++;
-  m.lastShot = { no: m.shotNo, by: side, before: out.before, input, at: now, dur };
+  m.lastShot = { no: m.shotNo, by: side, ...(m.teams ? { who: m.players[side] } : {}), before: out.before, input, at: now, dur };
+  // Fim da entrada: na próxima vez deste lado, joga o parceiro.
+  if (m.game.phase !== 'over' && (m.game.turn !== side || (m.game.pending && m.game.pending.who !== side))) passCue(s, side);
   m.stalemate = [false, false];
   m.turnAt = now + dur;
   resetClock(s, now + dur);
@@ -642,7 +808,10 @@ export function tick(s: RoomState, now: number, rand: () => number): boolean {
   const gone = s.members.filter((q) => !q.bot && !q.online && q.lostAt !== null);
 
   if (m && (s.phase === 'playing' || s.phase === 'frameEnd')) {
-    const missing = m.players.filter((p) => { const q = member(s, p); return !q || (!q.online && !q.auto); });
+    const away = (p: string) => { const q = member(s, p); return !q || (!q.online && !q.auto); };
+    // Nas duplas, o parceiro presente assume a vez de quem caiu: só pausa se o lado ficar vazio.
+    for (const k of [0, 1] as Side[]) if (m.teams && away(m.players[k]) && !m.teams[k].every(away)) { passCue(s, k); changed = true; }
+    const missing = m.players.filter(away);
     if (missing.length && m.pausedAt === null) { m.pausedAt = now; changed = true; }
     else if (!missing.length && m.pausedAt !== null) { unpause(s, now); changed = true; }
     if (m.pausedAt !== null) {
@@ -655,6 +824,7 @@ export function tick(s: RoomState, now: number, rand: () => number): boolean {
     const late = m.game.pending ? null : m.game.turn;
     if (late !== null) { m.stats[late].fouls++; m.stats[late].run = 0; }
     m.game = applyTimeout(m.game);
+    if (late !== null && m.game.phase !== 'over' && m.game.turn !== late) passCue(s, late);
     m.turnAt = now;
     m.shotNo++;
     m.lastShot = null;
@@ -664,7 +834,8 @@ export function tick(s: RoomState, now: number, rand: () => number): boolean {
   }
   if (s.phase === 'frameEnd' && s.nextAt !== null && now >= s.nextAt && m?.pausedAt === null) { nextFrame(s, now, seed); changed = true; }
   if (s.phase === 'result' && s.nextAt !== null && now >= s.nextAt) {
-    if (nextInQueue(s)) rotate(s, now, seed);
+    if (s.cup) cupNext(s, now, rand);
+    else if (nextUp(s)) rotate(s, now, seed);
     else s.nextAt = null;
     changed = true;
   }

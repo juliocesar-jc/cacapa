@@ -10,6 +10,7 @@ import { BotDriver } from '../ai/driver';
 import { BotTalk } from '../ai/talk';
 import { cleanAim, cleanIntent, cleanState } from './guard';
 import { Bucket, type Identity } from '../net/keys';
+import { Voice } from '../net/voice';
 import { botEmote, cleanEmote, EMOTE_GAP, EMOTE_MS, type Emote } from './emotes';
 import { isPhoto, profile, settings } from './profile';
 import { member, newer, newRoom, presence, reduce, sideOf, successors, tick, type Intent, type RoomState } from './state';
@@ -37,6 +38,7 @@ export class Session {
   readonly relays = signal(0);
   readonly links = signal<Record<string, { direct: boolean; rtt: number }>>({});
   readonly photos = signal<Record<string, string>>({});
+  readonly voice: Voice;
   /** Reações na tela agora. */
   readonly emotes = signal<Emote[]>([]);
   readonly code: string;
@@ -67,6 +69,7 @@ export class Session {
   constructor(private o: SessionOptions) {
     this.code = o.code;
     this.id = o.who.id;
+    this.voice = new Voice(() => this.mesh, { localOnly: o.localOnly, off: o.noRtc });
     this.saved = this.load();
     this.stopTick = startTicker(250, () => this.tick());
     addEventListener('pagehide', this.bye);
@@ -92,7 +95,8 @@ export class Session {
       },
       beat: () => {
         const s = this.state.value;
-        return s ? { k: 'hb', e: s.epoch, r: s.rev, h: s.host } : { k: 'want' };
+        const v = this.voice.beat;
+        return s ? { k: 'hb', e: s.epoch, r: s.rev, h: s.host, ...(v ? { v } : {}) } : { k: 'want' };
       },
     }, { localOnly: this.o.localOnly, noRtc: this.o.noRtc });
     this.mesh.start().catch(() => {
@@ -259,7 +263,7 @@ export class Session {
     if (cleanEmote(n) === null || !this.showEmote(this.id, n)) return;
     this.mesh?.send({ k: 'emo', n });
     // Mesa com bot: ele também reage, do jeito dele.
-    const s = this.state.value, b = this.isHost && s?.config.botTalk ? s.seats.map((q) => member(s, q)).find((m) => m?.bot) : null;
+    const s = this.state.value, b = this.isHost && s?.config.botTalk ? s.members.find((m) => m.bot && (s.match ? sideOf(s, m.id) !== null : s.seats.includes(m.id))) : null;
     const back = b ? botEmote(n, Math.random) : null;
     if (b && back !== null) setTimeout(() => { if (member(this.state.value!, b.id) && this.showEmote(b.id, back)) this.mesh?.send({ k: 'emo', n: back, as: b.id }); }, 900 + Math.random() * 1100);
   }
@@ -297,6 +301,7 @@ export class Session {
       }
     }
     this.links.value = l;
+    this.voice.peers(new Set(this.mesh!.peers.keys()));
     if (this.isHost) this.checkPresence();
   }
   private greeted = new Set<string>();
@@ -344,6 +349,7 @@ export class Session {
       case 'hb': {
         p.host = typeof m.h === 'string' ? m.h : undefined;
         if (!s) { this.want(); return; }
+        this.voice.hear(p, member(s, p.user) ? m.v : 0);
         const same = m.e === s.epoch && m.r === s.rev && m.h === s.host;
         if (same) return;
         if (this.isHost) {
@@ -398,6 +404,9 @@ export class Session {
         if (p.user === turn || p.user === s!.host) this.aim = { aim: a, at: Date.now() };
         return;
       }
+      case 'vsig':
+        if (s && member(s, p.user)) void this.voice.signal(p, m);
+        return;
       case 'emo': {
         const n = cleanEmote(m.n);
         if (n === null || !s) return;
@@ -522,6 +531,7 @@ export class Session {
     clearTimeout(this.saveTimer);
     removeEventListener('pagehide', this.bye);
     this.bot.dispose();
+    this.voice.dispose();
     this.mesh?.close(false);
     this.mesh = null;
   }

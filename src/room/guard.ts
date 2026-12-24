@@ -5,6 +5,7 @@
 import type { BallPos, Shot } from '../physics/sim';
 import type { Decision, Foul, GameState, Option, Potted, ShotInput, ShotReport, Side } from '../rules';
 import type { Aim } from './session';
+import { FORMATS, type Cup } from './cup';
 import { CLOTH_LIST, CUE_LIST, HALL_LIST } from '../render/look';
 import { DEFAULT_CONFIG, type BotLevel, type Chat, type Config, type Intent, type LastShot, type Match, type Member, type Radio, type RadioOp, type Result, type RoomState, type Stats, type Track } from './state';
 
@@ -96,12 +97,13 @@ const noStats = (): Stats => ({ shots: 0, potted: 0, fouls: 0, run: 0, best: 0, 
 
 const last = (v: unknown): LastShot => {
   const o = obj(v);
-  return { no: int(o.no, 0, 1e6), by: side(o.by), before: balls(o.before), input: input(o.input), at: num(o.at), dur: num(o.dur, 0, 120_000) };
+  return { no: int(o.no, 0, 1e6), by: side(o.by), ...(o.who !== undefined ? { who: id(o.who) } : {}), before: balls(o.before), input: input(o.input), at: num(o.at), dur: num(o.dur, 0, 120_000) };
 };
 
 const match = (v: unknown): Match => {
-  const o = obj(v);
+  const o = obj(v), team = (t: unknown) => arr(t, 2, id);
   return {
+    ...(o.teams !== undefined ? { teams: pair(o.teams, team) } : {}),
     id: id(o.id), players: pair(o.players, id), wins: pair(o.wins, (n) => int(n, 0, 99)), frame: int(o.frame, 1, 999), game: game(o.game),
     shotNo: int(o.shotNo, 0, 1e6), lastShot: opt(o.lastShot, last), deadline: opt(o.deadline, num), pausedAt: opt(o.pausedAt, num),
     stalemate: pair(o.stalemate, bool), extension: pair(o.extension, bool),
@@ -123,7 +125,7 @@ const person = (v: unknown): Member => {
 function config(v: unknown): Config {
   const o = obj(v), d = DEFAULT_CONFIG;
   return {
-    mode: one(o.mode, MODES), call: one(o.call, CALLS), raceTo: one(o.raceTo, [1, 2, 3, 5, 7]), clock: one(o.clock, [0, 30, 45, 60, 90]),
+    format: or(o.format, d.format, (f) => one(f, FORMATS)), mode: one(o.mode, MODES), call: one(o.call, CALLS), raceTo: one(o.raceTo, [1, 2, 3, 5, 7]), clock: one(o.clock, [0, 30, 45, 60, 90]),
     guide: or(o.guide, d.guide, (g) => one(g, GUIDES)), breakRule: one(o.breakRule, ['winner', 'alternate'] as const),
     radio: one(o.radio, ['todos', 'anfitriao'] as const), botTalk: or(o.botTalk, d.botTalk, bool),
     cloth: or(o.cloth, d.cloth, (c) => one(c, CLOTH_LIST)), hall: or(o.hall, d.hall, (h) => one(h, HALL_LIST)),
@@ -144,7 +146,16 @@ const chat = (v: unknown): Chat => {
 };
 const result = (v: unknown): Result => {
   const o = obj(v);
-  return { winner: opt(o.winner, id), loser: opt(o.loser, id), reason: str(o.reason, 24), at: num(o.at), wins: pair(o.wins, (n) => int(n, 0, 99)), players: pair(o.players, id) };
+  return { winner: opt(o.winner, id), loser: opt(o.loser, id), reason: str(o.reason, 24), at: num(o.at), wins: pair(o.wins, (n) => int(n, 0, 99)), players: pair(o.players, id), ...(o.winners !== undefined ? { winners: arr(o.winners, 2, id) } : {}) };
+};
+const cup = (v: unknown): Cup => {
+  const o = obj(v);
+  const people = arr(o.people, 8, (p) => { const q = obj(p); return { id: id(q.id), nick: str(q.nick, 18), hue: num(q.hue, 0, 360), ...(q.bot ? { bot: one(q.bot, LEVELS) } : {}) }; });
+  const n = people.length;
+  if (n !== 4 && n !== 8) throw new Bad('chave');
+  const rounds = arr(o.rounds, 4, (r) => arr(r, 8, (k) => opt(k, (q) => int(q, 0, n - 1))));
+  if (rounds.length !== Math.log2(n) + 1 || rounds.some((r, k) => r.length !== n / 2 ** k)) throw new Bad('chave');
+  return { people, rounds };
 };
 
 const attempt = <T,>(fn: () => T): T | null => { try { return fn(); } catch { return null; } };
@@ -154,12 +165,14 @@ export const cleanState = (v: unknown, code: string): RoomState | null => attemp
   if (o.code !== code) throw new Bad('outra sala');
   const s: RoomState = {
     code, epoch: int(o.epoch, 0, 1e9), rev: int(o.rev, 0, 1e12), host: id(o.host), config: config(o.config), members: arr(o.members, 24, person),
-    seats: pair(o.seats, (q) => opt(q, id)), queue: arr(o.queue, 24, id), phase: one(o.phase, ['lobby', 'playing', 'frameEnd', 'result'] as const),
+    seats: pair(o.seats, (q) => opt(q, id)), mates: o.mates === undefined ? [null, null] : pair(o.mates, (q) => opt(q, id)), cup: opt(o.cup, cup), queue: arr(o.queue, 24, id), phase: one(o.phase, ['lobby', 'playing', 'frameEnd', 'result'] as const),
     match: opt(o.match, match), result: opt(o.result, result), nextAt: opt(o.nextAt, num), rematch: arr(o.rematch, 4, id), radio: radio(o.radio),
     chat: arr(o.chat, 60, chat), seq: int(o.seq, 0, 1e12), banned: or(o.banned, [], (b) => arr(b, 50, id)),
   };
   if (new Set(s.members.map((m) => m.id)).size !== s.members.length) throw new Bad('pessoa repetida');
   if ((s.phase === 'playing' || s.phase === 'frameEnd') && !s.match) throw new Bad('sem partida');
+  // Quem tem a vez precisa ser do próprio lado.
+  if (s.match?.teams?.some((t, k) => !t.length || !t.includes(s.match!.players[k]))) throw new Bad('dupla');
   if (s.phase === 'result' && !s.result) throw new Bad('sem resultado');
   return s;
 });
@@ -185,12 +198,13 @@ export const cleanIntent = (v: unknown): Intent | null => attempt((): Intent => 
       const cue = or(o.cue, null, (c) => one(c, CUE_LIST));
       return { t: 'join', nick: str(o.nick, 60), hue: num(o.hue, -360, 720), ...(cue ? { cue } : {}) };
     }
-    case 'leave': case 'stand': case 'start': case 'concede': case 'extend': case 'rematch': case 'claim': return { t: o.t };
-    case 'sit': return { t: 'sit', seat: side(o.seat) };
+    case 'leave': case 'stand': case 'start': case 'endcup': case 'concede': case 'extend': case 'rematch': case 'claim': return { t: o.t };
+    case 'sit': return { t: 'sit', seat: side(o.seat), ...(o.mate === true ? { mate: true } : {}) };
     case 'queue': case 'stalemate': return { t: o.t, on: bool(o.on) };
-    case 'bot': return { t: 'bot', seat: side(o.seat), level: opt(o.level, (l) => one(l, LEVELS)) };
+    case 'bot': return { t: 'bot', seat: side(o.seat), level: opt(o.level, (l) => one(l, LEVELS)), ...(o.mate === true ? { mate: true } : {}) };
     case 'config': {
       const p = obj(o.patch), out: Partial<Config> = {};
+      if (p.format !== undefined) out.format = one(p.format, FORMATS);
       if (p.mode !== undefined) out.mode = one(p.mode, MODES);
       if (p.call !== undefined) out.call = one(p.call, CALLS);
       if (p.raceTo !== undefined) out.raceTo = num(p.raceTo);

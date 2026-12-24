@@ -31,11 +31,13 @@ export interface Settings {
   hall: Hall;
   /** Não abre canal direto: os outros não veem meu IP, mas a mesa fica mais lenta. */
   hideIp: boolean;
+  /** Volume da voz dos outros. */
+  voice: number;
   /** Vibração nos momentos que pedem confirmação na mão. */
   haptics: boolean;
 }
 export const settings = signal<Settings>(read('cacapa.ajustes', {
-  sfx: 0.8, music: 0.55, speaker: true, radioOn: true, quality: 'auto', shotCam: 'segue', sensitivity: 1, hints: true, cloth: 'verde', hall: 'boteco', hideIp: false, haptics: true,
+  sfx: 0.8, music: 0.55, speaker: true, radioOn: true, quality: 'auto', shotCam: 'segue', sensitivity: 1, hints: true, cloth: 'verde', hall: 'boteco', hideIp: false, voice: 1, haptics: true,
 }));
 if (!CLOTH_LIST.includes(settings.value.cloth) || !HALL_LIST.includes(settings.value.hall)) settings.value = { ...settings.value, cloth: 'verde', hall: 'boteco' };
 export function saveSettings(p: Partial<Settings>) {

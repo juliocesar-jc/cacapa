@@ -3,7 +3,8 @@ import { signal } from '@preact/signals';
 import type { Mode } from '../rules';
 import type { TrickKind } from '../ai/magic';
 import { streak } from '../drill/progress';
-import { autoLevel, member, sideOf, type BotLevel, type RoomState } from './state';
+import { champion } from './cup';
+import { autoLevel, member, sideOf, teamOf, wonBy, type BotLevel, type RoomState } from './state';
 
 export interface Game { id: string; at: number; mode: Mode; foe: string; nick: string; won: boolean; reason: string; wins: [number, number]; potted: number; best: number; fouls: number; shots: number }
 export interface Foe { nick: string; hue: number; won: number; lost: number; at: number; bot?: BotLevel }
@@ -70,13 +71,18 @@ export function recordMatch(s: RoomState, me: string): Badge[] {
   if (!m || !r || !r.winner || side === null || s.phase !== 'result') return [];
   const h = history.value;
   if (h.log.some((g) => g.id === m.id)) return [];
-  const foeId = m.players[side ? 0 : 1], f = member(s, foeId), level = f?.bot, key = level ? `bot-${level}` : foeId, x = m.stats[side], won = r.winner === me;
-  const old = Object.hasOwn(h.foes, key) ? h.foes[key] : undefined;
-  const foe: Foe = { nick: f?.nick ?? old?.nick ?? 'Jogador', hue: f?.hue ?? old?.hue ?? 0, won: (old?.won ?? 0) + (won ? 1 : 0), lost: (old?.lost ?? 0) + (won ? 0 : 1), at: r.at, ...(level ? { bot: level } : {}) };
-  const game: Game = { id: m.id, at: r.at, mode: s.config.mode, foe: key, nick: foe.nick, won, reason: r.reason, wins: side ? [r.wins[1], r.wins[0]] : [...r.wins], potted: x.potted, best: x.best, fouls: x.fouls, shots: x.shots };
+  const x = m.stats[side], won = wonBy(r, me), pair = !!m.teams;
+  const faced: [string, Foe][] = [];
+  for (const id of teamOf(m, side ? 0 : 1)) {
+    const f = member(s, id), level = f?.bot, key = level ? `bot-${level}` : id, old = Object.hasOwn(h.foes, key) ? h.foes[key] : undefined;
+    if (!faced.some(([k]) => k === key)) faced.push([key, { nick: f?.nick ?? old?.nick ?? 'Jogador', hue: f?.hue ?? old?.hue ?? 0, won: (old?.won ?? 0) + (won ? 1 : 0), lost: (old?.lost ?? 0) + (won ? 0 : 1), at: r.at, ...(level ? { bot: level } : {}) }]);
+  }
+  if (!faced.length) return [];
+  const people = teamOf(m, side ? 0 : 1).some((id) => !autoLevel(member(s, id)));
+  const game: Game = { id: m.id, at: r.at, mode: s.config.mode, foe: faced[0][0], nick: faced.map(([, f]) => f.nick).join(' e '), won, reason: r.reason, wins: side ? [r.wins[1], r.wins[0]] : [...r.wins], potted: x.potted, best: x.best, fouls: x.fouls, shots: x.shots };
   const run = won ? h.run + 1 : 0, modes = won && !h.modes.includes(game.mode) ? [...h.modes, game.mode] : h.modes;
   // Os adversários mais antigos saem quando a lista enche.
-  const foes = Object.fromEntries(Object.entries({ ...h.foes, [key]: foe }).sort((a, b) => b[1].at - a[1].at).slice(0, 100));
+  const foes = Object.fromEntries(Object.entries({ ...h.foes, ...Object.fromEntries(faced) }).sort((a, b) => b[1].at - a[1].at).slice(0, 100));
   save({ ...h, games: h.games + 1, won: h.won + (won ? 1 : 0), run, bestStreak: Math.max(h.bestStreak, run), bestRun: Math.max(h.bestRun, x.best), potted: h.potted + x.potted, foes, modes, log: [game, ...h.log].slice(0, 40) });
   const ids: string[] = [];
   if (x.best >= 5) ids.push('cinco');
@@ -84,13 +90,14 @@ export function recordMatch(s: RoomState, me: string): Badge[] {
   // Vitória porque o outro caiu ou desistiu conta no placar, não nas conquistas.
   if (won && r.reason !== 'walkover' && r.reason !== 'concede') {
     ids.push('primeira');
-    if (!autoLevel(f)) ids.push('amigo');
+    if (people) ids.push('amigo');
     if (run >= 3) ids.push('embalo');
     if (!x.fouls && x.shots >= 4) ids.push('semfalta');
     if (modes.length === 4) ids.push('quatro');
-    if (level === 'baianinho') ids.push('baianinho');
+    if (!pair && faced[0][1].bot === 'baianinho') ids.push('baianinho');
     if ((['iniciante', 'boteco', 'clube', 'profissional', 'baianinho'] as BotLevel[]).every((l) => foes[`bot-${l}`]?.won)) ids.push('botequim');
   }
+  if (s.cup && champion(s.cup)?.id === me) ids.push('campeao');
   return award(ids);
 }
 export const drillBadges = (stars: number) => [...(stars === 3 ? ['perfeita'] : []), ...(streak() >= 7 ? ['semana'] : [])];
