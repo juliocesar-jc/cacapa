@@ -7,6 +7,7 @@ import type { BallPos, Shot } from '../physics/sim';
 import { simulate } from '../physics/sim';
 import { rng, inHandArea, isFree, readFacts, seesBothSides } from '../rules/common';
 import { applyShot, checkShot, cueFloor, geo, legalTargets, maxElevation, needsPocket, onFinal, other, tableOf, type GameState, type Option, type ShotInput } from '../rules';
+import { topSpeed } from '../rules/cue';
 import type { BotLevel } from '../room/state';
 import { ideas, trickOf } from './magic';
 
@@ -99,10 +100,11 @@ const mk = (ang: number, speed: number, a = 0, b = 0, el = 0): Shot => ({
   dx: Math.cos(ang), dy: Math.sin(ang), speed, a, b, ce: Math.cos(el), se: Math.sin(el),
 });
 
-/** Ergue o taco o mínimo para não atravessar tabela nem bola. */
+/** Ergue o taco o mínimo para não atravessar tabela nem bola, e respeita a força que cabe nessa posição. */
 function lifted(s: GameState, h: Shot, cue: { x: number; y: number }): Shot {
-  const el = cueFloor(s, h, cue);
-  return h.se >= Math.sin(el) ? h : { ...h, ce: Math.cos(el), se: Math.sin(el) };
+  const el = cueFloor(s, h, cue), up = h.se >= Math.sin(el) ? h : { ...h, ce: Math.cos(el), se: Math.sin(el) };
+  const top = topSpeed(up.se);
+  return up.speed > top ? { ...up, speed: top } : up;
 }
 
 function gauss(r: () => number) {

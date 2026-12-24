@@ -31,6 +31,8 @@ export interface ShotReport {
   by: Side;
   fouls: Foul[];
   potted: { id: number; pocket: number }[];
+  /** Bolas numeradas jogadas para fora da mesa. */
+  off: number[];
   /** Bolas que voltaram para a mesa. */
   spotted: number[];
   /** Bolas retiradas a favor de alguém (par ou ímpar). */

@@ -25,6 +25,7 @@ export const geo = (m: Mode): TableGeometry => tableGeometry(tableOf(m));
 
 const RACK_GAP = 8e-5;
 const S3 = 0.8660254037844386;
+const S2 = 0.7071067811865476;
 
 /** Monta fileiras a partir da marca do triângulo, com folgas minúsculas como num rack real. */
 export function rackRows(m: Mode, rows: number[][], r: () => number): BallPos[] {
@@ -99,6 +100,24 @@ export function spotOnLine(m: Mode, balls: BallPos[], id: number) {
   balls.push({ id, x, y: 0 });
 }
 
+/** Um palmo, como no regulamento de par ou ímpar. */
+const PALM = 0.22;
+/**
+ * Par ou ímpar: a bola que saiu volta a um palmo da caçapa mais próxima de onde ela saiu,
+ * na direção do meio da mesa. Com o lugar ocupado, vai para o próximo ponto livre dessa linha.
+ */
+export function spotNearPocket(m: Mode, balls: BallPos[], id: number, at: { x: number; y: number }) {
+  const g = geo(m), d2 = (p: { x: number; y: number }) => (p.x - at.x) * (p.x - at.x) + (p.y - at.y) * (p.y - at.y);
+  const p = g.pockets.reduce((a, b) => (d2(b) < d2(a) ? b : a));
+  // Quina: na diagonal. Meio: perpendicular à tabela.
+  const ux = p.x === 0 ? 0 : -Math.sign(p.x) * S2, uy = p.x === 0 ? -Math.sign(p.y) : -Math.sign(p.y) * S2;
+  for (let k = 0; k < 60; k++) {
+    const x = p.mx + ux * (PALM + k * 0.01), y = p.my + uy * (PALM + k * 0.01);
+    if (inHandArea(m, 'any', x, y) && isFree(g, balls, x, y)) { balls.push({ id, x, y }); return; }
+  }
+  spotOnLine(m, balls, id);
+}
+
 /** Sinuca: a bola volta à própria marca, a outra de maior valor livre, ou ao ponto neutro. */
 export function spotSinuca(balls: BallPos[], ids: number[]) {
   const g = tableGeometry('sinuca'), spots = sinucaSpots(g);
@@ -120,7 +139,7 @@ export interface Facts {
   potted: { id: number; pocket: number }[];
   scratch: boolean;
   cueOff: boolean;
-  off: number[];
+  off: { id: number; x: number; y: number }[];
   /** Bolas objeto distintas que chegaram a uma tabela (ou caíram). */
   objectsToRail: number;
 }
@@ -141,8 +160,10 @@ export function readFacts(sim: SimResult): Facts {
       if (e.a === 0) f.scratch = true;
       else { f.potted.push({ id: e.a, pocket: e.p }); railed.add(e.a); f.railAfterHit = true; }
     } else if (e.k === 'out') {
+      // Sair da mesa conta como chegar à tabela (WPA 2.7).
+      if (f.firstHit !== null) f.railAfterHit = true;
       if (e.a === 0) f.cueOff = true;
-      else { f.off.push(e.a); railed.add(e.a); }
+      else { f.off.push({ id: e.a, x: e.x, y: e.y }); railed.add(e.a); }
     }
   }
   f.objectsToRail = railed.size;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyOption, applyShot, applyTimeout, checkShot, cueFloor, geo, legalTargets, lowest, needsPocket, newGame, remaining, type GameState, type Mode, type ShotInput } from '../src/rules';
-import type { BallPos } from '../src/physics/sim';
+import { simulate, type BallPos } from '../src/physics/sim';
+import { minElevation, speedOf, topSpeed } from '../src/rules/cue';
 
 const rnd = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 const mk = (dx: number, dy: number, speed: number, x: Partial<ShotInput> = {}, a = 0, b = 0): ShotInput => {
@@ -26,7 +27,8 @@ const far = (id: number, x = -0.9, y = 0.2): BallPos => ({ id, x, y });
 /** Ergue o taco o que a tabela obriga, como faz a interface. */
 const lift = (s: GameState, i: ShotInput): ShotInput => {
   const el = cueFloor(s, i.shot, i.cue);
-  return { ...i, shot: { ...i.shot, ce: Math.cos(el), se: Math.sin(el) } };
+  const se = Math.sin(el);
+  return { ...i, shot: { ...i.shot, speed: Math.min(i.shot.speed, topSpeed(se)), ce: Math.cos(el), se } };
 };
 
 describe('bola 8', () => {
@@ -240,4 +242,31 @@ describe('partidas inteiras aleatórias', () => {
       if (mode !== 'brasileira') expect(ended).toBeGreaterThan(1);
     });
   }
+});
+
+describe('força máxima', () => {
+  const r = rnd(12);
+  const rate = (minEl: number, near: boolean) => {
+    const g = geo('bola8'), n = 250, R = g.spec.R;
+    let out = 0;
+    for (let i = 0; i < n; i++) {
+      const balls: BallPos[] = [];
+      for (let id = 0; id < 8; id++) for (let k = 0; k < 50; k++) {
+        const b = { id, x: (r() - 0.5) * (g.spec.L - 4 * R), y: (r() - 0.5) * (g.spec.W - 4 * R) };
+        if (near && !id) b.y = g.spec.W / 2 - R - 0.004;
+        if (balls.every((q) => Math.hypot(q.x - b.x, q.y - b.y) > 2.2 * R)) { balls.push(b); break; }
+      }
+      const c = balls[0], t = balls[1], l = Math.hypot(t.x - c.x, t.y - c.y), dx = (t.x - c.x) / l, dy = (t.y - c.y) / l;
+      const el = Math.max(minEl, minElevation(g, balls, c.x, c.y, dx, dy, 0)), se = Math.sin(el);
+      if (simulate('pool', balls, { dx, dy, speed: speedOf(1, se), a: 0, b: 0, ce: Math.cos(el), se }).events.some((e) => e.k === 'out')) out++;
+    }
+    return out / n;
+  };
+  it('tacada comum quase nunca joga bola para fora; taco muito erguido joga às vezes', () => {
+    expect(rate(0, false)).toBeLessThan(0.03);
+    expect(rate(0, true)).toBeLessThan(0.05);
+    const steep = rate(0.75, false);
+    expect(steep).toBeGreaterThan(0.05);
+    expect(steep).toBeLessThan(0.45);
+  });
 });

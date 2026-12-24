@@ -15,6 +15,15 @@ const PULL = 0.24;
 /** Inclinação máxima que uma mão consegue. */
 export const STEEPEST = 1.2;
 
+/**
+ * Taco mais rápido que se consegue com esta inclinação. Com o taco deitado o braço dá tudo;
+ * erguido, ou com a mão espremida na tabela, some a alavanca e sobra o golpe curto de salto.
+ */
+export const topSpeed = (se: number) => Math.max(4.7, 8.6 / (1 + 4 * se * se));
+/** Força de 0 a 1 para velocidade do taco, e a volta. */
+export const speedOf = (p: number, se = 0) => 0.12 + (topSpeed(se) - 0.3) * Math.pow(p, 1.7);
+export const powerOf = (speed: number, se = 0) => Math.min(1, Math.pow(Math.max(0, (speed - 0.12) / (topSpeed(se) - 0.3)), 1 / 1.7));
+
 /** Raio do taco a `s` metros da sola. */
 export const cueRadius = (s: number) => (s < 0.03 ? 0.0066 : s < 0.75 ? 0.0066 + ((s - 0.03) / 0.72) * 0.0036 : 0.0103 + Math.min(1, (s - 0.75) / 0.686) * 0.004);
 

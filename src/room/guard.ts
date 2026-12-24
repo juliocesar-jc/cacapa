@@ -58,7 +58,7 @@ const report = (v: unknown): ShotReport => {
   const r: ShotReport = {
     by: side(o.by), fouls: arr(o.fouls, 14, (f) => one(f, FOULS)),
     potted: arr(o.potted, 16, (p) => { const q = obj(p); return { id: int(q.id, 0, 15), pocket: int(q.pocket, -1, 5) }; }),
-    spotted: arr(o.spotted, 16, (n) => int(n, 0, 15)), given: arr(o.given, 16, (n) => int(n, 0, 15)),
+    off: or(o.off, [], (l) => arr(l, 16, (n) => int(n, 1, 15))), spotted: arr(o.spotted, 16, (n) => int(n, 0, 15)), given: arr(o.given, 16, (n) => int(n, 0, 15)),
     points: pair(o.points, (n) => num(n, -1000, 1000)), keptTurn: bool(o.keptTurn),
   };
   for (const k of ['assigned', 'safety', 'push', 'wrongPocket', 'repeated', 'tieBreak'] as const) if (o[k] === true) r[k] = true;

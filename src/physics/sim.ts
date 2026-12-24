@@ -29,7 +29,12 @@ export const PHYS = {
   eCushion: 0.9,
   muCushion: 0.16,
   muCushionCloth: 0.2,
-  eTable: 0.5,
+  /** Quique no pano: pleno só em pancada de cima para baixo; toque leve morre na lã. */
+  eTable: 0.42,
+  tableSoft: 1,
+  /** Na tacada a sola ainda aperta a branca contra o pano: só um golpe de salto a faz subir. */
+  tableSoftCue: 1.8,
+  tableHard: 4,
   cueMass: 0.54,
   eTip: 0.75,
   maxTip: 0.5,
@@ -69,7 +74,7 @@ export type SimEvent =
   | { k: 'bb'; t: number; a: number; b: number; s: number; x: number; y: number }
   | { k: 'bc'; t: number; a: number; s: number; rail: number; frozen: boolean; x: number; y: number }
   | { k: 'pocket'; t: number; a: number; p: number; s: number }
-  | { k: 'out'; t: number; a: number }
+  | { k: 'out'; t: number; a: number; x: number; y: number }
   | { k: 'land'; t: number; a: number; s: number };
 
 export interface SimResult {
@@ -159,11 +164,21 @@ function advance(b: Body, t: number) {
   b.t = t;
 }
 
+/**
+ * Restituição do quique, conforme a velocidade de descida. O pano sobre a ardósia engole
+ * batida fraca: por isso uma tacada quase na horizontal não faz a bola pipocar.
+ */
+function tableE(vn: number, soft: number) {
+  const k = (vn - soft) / (PHYS.tableHard - soft);
+  return k <= 0 ? 0 : k >= 1 ? PHYS.eTable : PHYS.eTable * k * k * (3 - 2 * k);
+}
+
 /** Quique no pano, com atrito limitado pela aderência. */
-function tableBounce(b: Body, R: number) {
+function tableBounce(b: Body, R: number, soft = PHYS.tableSoft) {
   const vn = -b.vz;
   if (vn <= 0) return;
-  const jn = (1 + PHYS.eTable) * vn; // por unidade de massa
+  const e = tableE(vn, soft);
+  const jn = (1 + e) * vn; // por unidade de massa
   const ux = b.vx - R * b.wy, uy = b.vy + R * b.wx;
   const u = Math.sqrt(ux * ux + uy * uy);
   if (u > EPS_V) {
@@ -174,7 +189,7 @@ function tableBounce(b: Body, R: number) {
     b.wx += (2.5 / R) * fy;
     b.wy -= (2.5 / R) * fx;
   }
-  const up = PHYS.eTable * vn;
+  const up = e * vn;
   b.vz = up > 0.12 ? up : 0;
   b.z = R;
 }
@@ -317,6 +332,13 @@ function collideCluster(group: Body[], R: number, mass: number, hits: ClusterHit
   return time;
 }
 
+/** Quanto a ponta da borracha inclina a bola que bate acima dela (1 = rígida). */
+const NOSE_GIVE = 0.3;
+/** Altura do centro da bola acima da ponta, em raios, a partir da qual ela passa por cima. */
+const OVER = 0.9;
+/** Mais devagar que isto (m/s para fora), a bola sobe na tabela e volta. */
+const CLIMB = 1.1;
+
 /** Impacto na tabela por integração do impulso normal. (nx, ny) aponta para a mesa. */
 function collideCushion(b: Body, nx: number, ny: number, g: TableGeometry): number {
   const { R, noseH } = g.spec;
@@ -324,7 +346,8 @@ function collideCushion(b: Body, nx: number, ny: number, g: TableGeometry): numb
   if (vn0 >= 0) return 0;
   const air = b.st === St.Air;
   let sin = (noseH - b.z) / R;
-  if (sin < -0.6) sin = -0.6;
+  // Bola acima da ponta: a borracha dobra para baixo e segura mais do que levanta.
+  if (sin < 0) sin = Math.max(-0.3, sin * NOSE_GIVE);
   const cos = Math.sqrt(1 - sin * sin);
   const mx = cos * nx, my = cos * ny, mz = -sin; // normal 3D, da borracha para a bola
   const rx = -R * mx, ry = -R * my, rz = -R * mz;
@@ -431,7 +454,7 @@ export function simulate(kind: TableKind, balls: BallPos[], shot: Shot, opt: Sim
     const c = bodies[cue];
     Object.assign(c, strikeVelocity(shot, R, mass));
     events.push({ k: 'cue', t: 0, s: shot.speed });
-    if (c.vz < 0) tableBounce(c, R);
+    if (c.vz < 0) tableBounce(c, R, PHYS.tableSoftCue);
   }
 
   const record = (i: number) => {
@@ -570,7 +593,7 @@ export function simulate(kind: TableKind, balls: BallPos[], shot: Shot, opt: Sim
     touch(i);
   };
   const escape = (i: number) => {
-    events.push({ k: 'out', t: now, a: bodies[i].id });
+    events.push({ k: 'out', t: now, a: bodies[i].id, x: bodies[i].x, y: bodies[i].y });
     bodies[i].st = St.Out;
     touch(i);
   };
@@ -659,7 +682,7 @@ export function simulate(kind: TableKind, balls: BallPos[], shot: Shot, opt: Sim
         nx /= d; ny /= d;
       }
       // Alto demais para a borracha segurar: a bola pula para fora.
-      if (b.st === St.Air && b.z - g.spec.noseH > 0.55 * R) { escape(bi); continue; }
+      if (b.st === St.Air && b.z - g.spec.noseH > OVER * R && b.vx * nx + b.vy * ny < -CLIMB) { escape(bi); continue; }
       const was = b.frozenSeg;
       unfreeze(b);
       const s = collideCushion(b, nx, ny, g);
@@ -677,7 +700,7 @@ export function simulate(kind: TableKind, balls: BallPos[], shot: Shot, opt: Sim
   return { ids: bodies.map((b) => b.id), tracks, events, duration, final };
 }
 
-export interface Sample { x: number; y: number; z: number; wx: number; wy: number; wz: number; vx: number; vy: number; st: St }
+export interface Sample { x: number; y: number; z: number; wx: number; wy: number; wz: number; vx: number; vy: number; vz?: number; st: St }
 
 /** Estado de uma bola num instante qualquer. `hint` acelera a leitura sequencial. */
 export function sampleTrack(track: Track[], t: number, out: Sample): Sample {
@@ -694,6 +717,7 @@ export function sampleTrack(track: Track[], t: number, out: Sample): Sample {
   out.z = s.z + (s.vz + 0.5 * s.az * dt) * dt;
   out.vx = s.vx + s.ax * dt;
   out.vy = s.vy + s.ay * dt;
+  out.vz = s.vz + s.az * dt;
   out.wx = s.wx + s.lx * dt;
   out.wy = s.wy + s.ly * dt;
   out.wz = s.st === St.Air ? s.wz : decaySpin(s.wz, dt);

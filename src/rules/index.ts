@@ -9,9 +9,9 @@ import { simulate, type BallPos, type Shot, type SimResult } from '../physics/si
 import { sinucaSpots } from '../physics/table';
 import {
   crossedHeadString, defaultCue, finalBall, geo, groupOf, jumpedOver, rackRows, readFacts, rng, seesBothSides,
-  shuffle, spotOnLine, spotSinuca, validCue, type Facts,
+  shuffle, spotNearPocket, spotOnLine, spotSinuca, validCue, type Facts,
 } from './common';
-import { minElevation, STEEPEST } from './cue';
+import { minElevation, STEEPEST, topSpeed } from './cue';
 import { other, tableOf, type CallMode, type EndReason, type Foul, type GameState, type Group, type Mode, type Option, type ShotInput, type ShotReport, type Side } from './types';
 
 export * from './types';
@@ -101,7 +101,7 @@ export function checkShot(s: GameState, side: Side, i: ShotInput): string | null
   const nums = [h.dx, h.dy, h.speed, h.a, h.b, h.ce, h.se];
   if (!nums.every(Number.isFinite)) return 'tacada inválida';
   if (Math.abs(h.dx * h.dx + h.dy * h.dy - 1) > 1e-6 || Math.abs(h.ce * h.ce + h.se * h.se - 1) > 1e-6) return 'tacada inválida';
-  if (h.speed <= 0 || h.speed > 8.7 || h.a * h.a + h.b * h.b > 0.2605 || h.se < 0 || h.ce < 0) return 'tacada inválida';
+  if (h.speed <= 0 || h.speed > topSpeed(h.se) + 0.02 || h.a * h.a + h.b * h.b > 0.2605 || h.se < 0 || h.ce < 0) return 'tacada inválida';
   if (s.inHand && i.cue && !validCue(s, i.cue.x, i.cue.y)) return 'posição da branca inválida';
   const floor = cueFloor(s, h, s.inHand ? i.cue : null);
   if (h.se > Math.sin(maxElevation(s.mode, floor)) + 0.01) return 'elevação não permitida';
@@ -147,7 +147,7 @@ export function applyShot(prev: GameState, input: ShotInput): ShotOutcome {
   const before = s.balls.map((b) => ({ ...b }));
   const sim = simulate(tableOf(s.mode), s.balls, input.shot);
   const f = readFacts(sim);
-  const report: ShotReport = { by: s.turn, fouls: [], potted: f.potted, spotted: [], given: [], points: [0, 0], keptTurn: false };
+  const report: ShotReport = { by: s.turn, fouls: [], potted: f.potted, off: f.off.map((q) => q.id), spotted: [], given: [], points: [0, 0], keptTurn: false };
   if (input.safety) report.safety = true;
   if (input.push && s.canPush) report.push = true;
   const wasInHand = s.inHand;
@@ -189,7 +189,7 @@ function eight(c: Ctx) {
   const F = report.fouls;
   const cueGone = f.scratch || f.cueOff;
   for (const p of f.potted) if (p.id !== 8) s.potted.push({ id: p.id, by: me });
-  const pot8 = f.potted.some((p) => p.id === 8), off8 = f.off.includes(8);
+  const pot8 = f.potted.some((p) => p.id === 8), off8 = f.off.some((q) => q.id === 8);
 
   if (prev.phase === 'break') {
     if (f.firstHit === null) F.push('noHit');
@@ -281,7 +281,7 @@ function nine(c: Ctx) {
 
   const pot9 = f.potted.some((p) => p.id === 9);
   if (pot9 && !F.length && !push) return finish(s, me, 'final');
-  if (pot9 || f.off.includes(9)) { spotOnLine('bola9', s.balls, 9); report.spotted.push(9); }
+  if (pot9 || f.off.some((q) => q.id === 9)) { spotOnLine('bola9', s.balls, 9); report.spotted.push(9); }
 
   if (F.length) {
     s.fouls[me]++;
@@ -325,11 +325,11 @@ function evenOdd(c: Ctx) {
     // A bola que caiu já conta na penalidade (2 direto, 1 via tabela).
     gift = Math.max(gift, (direct ? 2 : 1) - theirs.length);
   }
-  for (const id of f.off) if (id !== 1 || isBreak) { spotOnLine(m, s.balls, id); report.spotted.push(id); }
+  // Regulamento, 3.5: a bola jogada fora volta a um palmo da caçapa mais próxima de onde saiu, inclusive a 1.
+  for (const q of f.off) { spotNearPocket(m, s.balls, q.id, q); report.spotted.push(q.id); }
 
-  if (f.potted.some((p) => p.id === 1) || (f.off.includes(1) && !isBreak)) {
+  if (f.potted.some((p) => p.id === 1)) {
     if (isBreak) { spotOnLine(m, s.balls, 1); report.spotted.push(1); }
-    else if (f.off.includes(1)) return finish(s, opp, 'finalOff');
     else if (!final) return finish(s, opp, 'finalEarly');
     else if (F.length) return finish(s, opp, 'finalFoul');
     else {
@@ -411,7 +411,7 @@ function brasileira(c: Ctx) {
   const isFree = target === vez || stage === 'afterVez';
   if (!F.length && !potted.length && !isFree) F.push('castigo');
 
-  const back = [...potted, ...f.off];
+  const back = [...potted, ...f.off.map((q) => q.id)];
   if (F.length) {
     spotSinuca(s.balls, back);
     report.spotted = back;
@@ -531,7 +531,7 @@ export function applyTimeout(prev: GameState): GameState {
   if (prev.pending) return applyOption(prev, prev.pending.who, prev.pending.options[0])!;
   const s = clone(prev);
   const me = s.turn, opp = other(me);
-  const report: ShotReport = { by: me, fouls: ['timeout'], potted: [], spotted: [], given: [], points: [0, 0], keptTurn: false };
+  const report: ShotReport = { by: me, fouls: ['timeout'], potted: [], off: [], spotted: [], given: [], points: [0, 0], keptTurn: false };
   s.last = report;
   s.canPass = false;
   s.canPush = false;

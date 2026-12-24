@@ -114,6 +114,14 @@ export function objective(g: GameState): string {
 
 export const handText = (h: InHand) => HAND[h];
 
+/** O destino de quem saiu da mesa muda de jogo para jogo. */
+function offText(g: GameState, l: NonNullable<GameState['last']>): string {
+  const back = l.off.filter((i) => l.spotted.includes(i)), gone = l.off.filter((i) => !l.spotted.includes(i) && !g.balls.some((b) => b.id === i));
+  const say = (ids: number[], one: string, many: string) => (ids.length ? ` ${ids.length > 1 ? 'As' : 'A'} ${ids.map((i) => (g.mode === 'brasileira' ? names7[i] : i)).join(' e ')} ${ids.length > 1 ? many : one}.` : '');
+  const where = g.mode === 'parimpar' ? 'a um palmo da caçapa' : 'para a marca';
+  return say(back, `volta ${where}`, `voltam ${where}`) + say(gone, 'fica fora do jogo', 'ficam fora do jogo');
+}
+
 /** Resumo da última tacada, em uma frase. */
 export function lastShotText(g: GameState, name: (s: Side) => string): { tone: 'foul' | 'good' | 'info'; text: string } | null {
   const l = g.last;
@@ -124,6 +132,7 @@ export function lastShotText(g: GameState, name: (s: Side) => string): { tone: '
   if (l.tieBreak) return { tone: 'info', text: 'Empate! Decide na bola 7: quem encaçapar leva.' };
   if (l.fouls.length) {
     let t = `Falta de ${who}: ${l.fouls.slice(0, 2).map((f) => FOULS[f]).join(' e ')}.`;
+    t += offText(g, l);
     if (g.mode === 'brasileira') t += ` 7 pontos para ${rival}.`;
     else if (l.given.length) t += ` Sai a ${list(l.given)} de ${rival}.`;
     if (g.mode === 'bola9' && g.fouls[l.by] === 2) t += ' Segunda falta seguida: na terceira, perde.';
@@ -157,20 +166,22 @@ export const RULES: Record<Mode, string[]> = {
     'A 8 na saída não vence: quem saiu repõe a 8 ou dá nova saída. Com falta, quem escolhe é o adversário.',
     'Toda tacada precisa acertar primeiro uma bola sua. Depois do contato, alguma bola precisa cair ou tocar a tabela.',
     'Falta dá branca na mão em qualquer lugar da mesa.',
-    'Perde na hora quem mata a 8 antes da hora, com falta, na caçapa errada, ou joga a 8 para fora.',
+    'Bola jogada para fora da mesa é falta e fica fora do jogo. Se for a 8, perde a partida; na saída, ela volta para a marca.',
+    'Perde na hora quem mata a 8 antes da hora, com falta ou na caçapa errada.',
   ],
   bola9: [
     'Bolas de 1 a 9. A primeira bola tocada tem de ser sempre a menor da mesa, mas qualquer uma que cair vale.',
     'Vence quem encaçapa a 9 numa tacada legal, inclusive por combinação ou na saída.',
     'Logo após a saída, o jogador pode declarar push-out: a tacada não precisa acertar a menor nem tocar tabela. O adversário então joga ou devolve a vez.',
     'Falta dá branca na mão em qualquer lugar. Três faltas seguidas do mesmo jogador perdem a partida.',
-    'A 9 que cai com falta ou no push-out volta para a marca. As outras não voltam.',
+    'Bola jogada para fora da mesa é falta. Só a 9 volta para a marca, também quando cai com falta ou no push-out. As outras não voltam.',
   ],
   parimpar: [
     'Pares contra ímpares. A primeira bola que cair define o grupo, mesmo na saída. A bola 1 é o castigo: fica para o fim e decide.',
     'Falta não dá branca na mão: tira da mesa a menor bola do adversário. Acertar bola dele direto, sem tabela antes, tira duas.',
     'Encaçapar bola do adversário também conta como falta.',
-    'Branca que cai volta na metade de saída da mesa.',
+    'Branca que cai ou sai da mesa volta na metade de saída.',
+    'Bola numerada jogada para fora é falta e volta a um palmo da caçapa mais próxima de onde saiu, inclusive a 1.',
     'Matar a 1 antes de limpar o grupo, ou com falta, perde.',
     'Pular por cima de bola é proibido: a elevação do taco é limitada.',
   ],
@@ -178,7 +189,7 @@ export const RULES: Record<Mode, string[]> = {
     'Sete bolas valendo de 1 a 7. A bola da vez é sempre a de menor valor na mesa. Quem fizer mais pontos vence.',
     'No começo da tacada você joga a da vez, sem risco, ou outra colorida com castigo: se errar, 7 pontos para o adversário.',
     'Matou a da vez? Ela sai do jogo e você tem direito a uma colorida livre, sem castigo. Depois, a da vez ou outra com castigo. Colorida que cai volta para a marca.',
-    'Toda falta vale 7 pontos para o adversário, que joga ou devolve a vez: branca na caçapa, bola errada, duas bolas na mesma tacada, bola fora da mesa.',
+    'Toda falta vale 7 pontos para o adversário, que joga ou devolve a vez: branca na caçapa, bola errada, duas bolas na mesma tacada, bola fora da mesa. A que saiu volta para a marca; a branca volta no D.',
     'Jogou colorida e não matou, mesmo sem falta? O adversário também pode devolver a vez.',
     'Branca na mão fica no semicírculo D. Não existe obrigação de tocar tabela.',
     'A saída é na bola 1. Se cair ou der falta, repete sem pena. Se deixar sinuca, o adversário pode mandar repetir.',

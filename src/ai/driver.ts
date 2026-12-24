@@ -7,6 +7,7 @@ import type { Option, ShotInput } from '../rules';
 import type { BotLevel, Intent, Match, RoomState } from '../room/state';
 import { autoLevel, member } from '../room/state';
 import type { Aim } from '../room/session';
+import { powerOf } from '../rules/cue';
 import { simpleShot } from './bot';
 import type { BotJob } from './worker';
 
@@ -92,7 +93,7 @@ export class BotDriver {
     j.stage = stage as 1 | 2;
     const i = this.inputOf(m, j), h = i.shot;
     this.port.aim({
-      no: m.shotNo, dx: h.dx, dy: h.dy, a: h.a, b: h.b, el: Math.asin(h.se), pw: stage === 2 ? Math.min(1, h.speed / 8.6) : 0,
+      no: m.shotNo, dx: h.dx, dy: h.dy, a: h.a, b: h.b, el: Math.asin(h.se), pw: stage === 2 ? powerOf(h.speed, h.se) : 0,
       cue: i.cue ? [i.cue.x, i.cue.y] : null, pk: i.pocket,
     });
   }

@@ -10,13 +10,25 @@ O resumo de cada jogo aparece dentro do próprio jogo, no botão **Regras**. Aqu
 
 ## Adaptações
 
-
 - **Brasileira:** a primeira bola tocada conta como a bola pretendida. A partida acaba quando os pontos restantes não bastam para virar.
 - **Brasileira:** não achei as medidas oficiais da mesa; usei 2,84 × 1,42 m com bolas de 54 mm.
 - **Par ou ímpar:** se a 1 cair na saída, volta para a mesa.
 - Impasse por acordo remonta a partida; contra bot, ele sempre aceita.
 - **Taco e tabela:** o taco nunca atravessa a madeira nem outra bola. Perto da tabela, ou com uma bola atrás da branca, ele é obrigado a inclinar, e a tacada sai com menos controle. Onde pular bola é proibido, a inclinação só passa do limite quando a mesa obriga.
 - Faltas de corpo (tocar bola com a mão, pé fora do chão, dois toques) não existem no jogo.
+
+## Bola para fora da mesa
+
+Bola que sobe na tabela e volta **não** saiu (WPA 2.6). Se cair fora, vale isto:
+
+| Jogo | Bola numerada para fora | Branca para fora |
+|---|---|---|
+| Bola 8 | Falta e branca na mão. A bola fica fora do jogo. Se for a 8, perde a partida; na saída, a 8 volta para a marca | Falta, branca na mão |
+| Bola 9 | Falta e branca na mão. Só a 9 volta para a marca | Falta, branca na mão. Três faltas seguidas perdem |
+| Par ou ímpar | Falta. A bola volta a um palmo (22 cm) da caçapa mais próxima de onde saiu, inclusive a 1, e o adversário tem a menor bola dele retirada | Falta, branca na metade de saída |
+| Brasileira | Falta de 7 pontos. A bola volta para a marca dela | Falta de 7 pontos, branca no D |
+
+Se uma bola numerada sai, isso também conta como "chegar à tabela" depois do contato (WPA 2.7).
 
 ## Opções da sala
 
