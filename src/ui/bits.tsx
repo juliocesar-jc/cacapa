@@ -101,8 +101,11 @@ export function toast(text: string, tone: Toast['tone'] = 'info', ms = 4200) {
   if (toasts.value.some((t) => t.text === text && !t.out)) return;
   const id = ++tid;
   toasts.value = [...toasts.value.slice(-2), { id, text, tone }];
-  setTimeout(() => { toasts.value = toasts.value.map((t) => (t.id === id ? { ...t, out: true } : t)); }, ms);
-  setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, ms + (calm.matches ? 0 : 240));
+  // O tempo só corre depois de o aviso ser desenhado: montar a mesa 3D pode segurar a tela por segundos.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    setTimeout(() => { toasts.value = toasts.value.map((t) => (t.id === id ? { ...t, out: true } : t)); }, ms);
+    setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, ms + (calm.matches ? 0 : 240));
+  }));
 }
 
 /** Força nova leitura do relógio a cada `ms`. */
