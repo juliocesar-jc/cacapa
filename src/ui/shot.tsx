@@ -2,6 +2,8 @@
 import { useSignal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import type { Controller } from '../game/controller';
+import { buzz } from '../game/haptics';
+import { Speed } from '../game/steer';
 import { maxElevation } from '../rules';
 import type { Session } from '../room/session';
 import { Icon } from './bits';
@@ -9,9 +11,12 @@ import { Slider, tip } from './controls';
 
 const zone = (p: number) => (p < 0.3 ? 'Leve' : p < 0.65 ? 'Média' : p < 0.88 ? 'Forte' : 'Pancada');
 
+/** Quanto o dedo anda antes de o taco recuar, e a força abaixo da qual soltar não taca. */
+const ARM = 14, CANCEL = 0.05, MARKS = [0.3, 0.65, 0.88];
+
 /** Puxe o taco para baixo e solte. O curso não depende do tamanho do trilho nem de onde o dedo tocou. */
 export function PowerBar({ s, c }: { s: Session; c: Controller }) {
-  const drag = useRef<{ y: number; travel: number } | null>(null);
+  const drag = useRef<{ y: number; travel: number; armed: boolean } | null>(null);
   const held = useSignal(false);
   const p = c.power.value;
   const live = held.value || c.charging.value;
@@ -19,15 +24,27 @@ export function PowerBar({ s, c }: { s: Session; c: Controller }) {
     if (!drag.current) return;
     drag.current = null;
     held.value = false;
-    if (!fire) return c.setPower(0);
+    c.pulling.value = false;
+    if (!fire || c.power.value < CANCEL) return c.setPower(0);
     const e = c.shoot();
     if (e) s.onError(e);
   };
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') end(false); };
+    const turn = () => end(false);
     addEventListener('keydown', esc);
-    return () => { removeEventListener('keydown', esc); if (drag.current) c.setPower(0); };
+    addEventListener('orientationchange', turn);
+    return () => { removeEventListener('keydown', esc); removeEventListener('orientationchange', turn); c.pulling.value = false; if (drag.current) c.setPower(0); };
   }, []);
+  const pull = (y: number) => {
+    const d = drag.current;
+    if (!d) return;
+    const was = c.power.value, p = Math.max(0, Math.min(1, (y - d.y - ARM) / d.travel));
+    c.setPower(p);
+    // Marcas que se sentem com o dedo: pegou, passou de cada faixa, chegou ao fim, dá para soltar sem tacar.
+    if (!d.armed && p >= CANCEL) { d.armed = true; buzz('notch'); } else if (d.armed && p < CANCEL) { d.armed = false; buzz('cancel'); } else if (p === 1 && was < 1) buzz('full');
+    else if (MARKS.some((m) => (was < m) !== (p < m))) buzz('notch');
+  };
   const key = (e: KeyboardEvent) => {
     const d = { ArrowDown: 0.05, ArrowUp: -0.05, PageDown: 0.2, PageUp: -0.2 }[e.key];
     if (d) c.setPower(p + d);
@@ -37,7 +54,7 @@ export function PowerBar({ s, c }: { s: Session; c: Controller }) {
   };
   return (
     <div class={`power${live ? ' live' : ''}`} style={{ '--p': p }}>
-      {live && <output class="gauge"><b>{Math.round(p * 100)}</b><small>{p < 0.02 ? 'Solte para cancelar' : zone(p)}</small></output>}
+      {live && <output class="gauge"><b>{Math.round(p * 100)}</b><small>{p < CANCEL ? 'Solte para cancelar' : zone(p)}</small></output>}
       <div
         class="track" role="slider" tabIndex={0} aria-label="Força da tacada" aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p * 100)}
         aria-valuetext={`${Math.round(p * 100)}%, ${zone(p).toLowerCase()}. Enter taca.`}
@@ -46,11 +63,14 @@ export function PowerBar({ s, c }: { s: Session; c: Controller }) {
         onPointerDown={(e) => {
           if (e.button) return;
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { y: e.clientY, travel: Math.max(110, Math.min(210, innerHeight - e.clientY - 14)) };
+          // O curso encurta perto da borda, para a força máxima caber sempre.
+          drag.current = { y: e.clientY, travel: Math.max(60, Math.min(200, innerHeight - e.clientY - ARM - 12)), armed: false };
           held.value = true;
+          c.dropGesture();
+          c.pulling.value = true;
           c.setPower(0);
         }}
-        onPointerMove={(e) => { const d = drag.current; if (d) c.setPower((e.clientY - d.y - 4) / d.travel); }}
+        onPointerMove={(e) => pull(e.clientY)}
         onPointerUp={() => end(true)}
         onPointerCancel={() => end(false)}
       >
@@ -150,14 +170,27 @@ export function SpinControl({ c }: { c: Controller }) {
   );
 }
 
-/** Régua para ajuste fino: arraste longo, giro mínimo. */
+/** Graus por risco da roda, e pixels entre riscos. */
+const STEP = 0.25, GAP = 11;
+/** Roda de ajuste fino: gira sem fim, devagar é bem devagar, e cada risco é um "clique" no dedo. */
 export function FineAim({ c }: { c: Controller }) {
-  const x = useRef<number | null>(null);
-  const pos = useSignal(0);
+  const hold = useRef<{ x: number; v: Speed } | null>(null);
+  const turn = useSignal(0);
+  const stop = () => { hold.current = null; c.aiming.value = false; };
   return (
-    <div class="fine" role="group" aria-label="Ajuste fino da mira" style={{ '--x': `${pos.value}px` }} {...tip('Ajuste fino: arraste para girar a mira bem devagar', '← →')}
-      onPointerDown={(e) => { x.current = e.clientX; e.currentTarget.setPointerCapture(e.pointerId); }}
-      onPointerMove={(e) => { if (x.current === null) return; const d = e.clientX - x.current; x.current = e.clientX; pos.value += d; c.rotate(-d * 0.00022); }}
-      onPointerUp={() => { x.current = null; }} onPointerCancel={() => { x.current = null; }}><i /></div>
+    <div class="fine" role="group" aria-label="Ajuste fino da mira" style={{ '--x': `${((turn.value / STEP) * GAP).toFixed(1)}px` }} {...tip('Ajuste fino: arraste para girar a mira bem devagar', '← →')}
+      onPointerDown={(e) => { if (c.pulling.value) return; const v = new Speed(); v.reset(e.timeStamp); hold.current = { x: e.clientX, v }; e.currentTarget.setPointerCapture(e.pointerId); }}
+      onPointerMove={(e) => {
+        const h = hold.current;
+        if (!h || c.pulling.value) return;
+        const d = e.clientX - h.x;
+        if (!d) return;
+        h.x = e.clientX;
+        c.aiming.value = c.learned.value = true;
+        const was = turn.value;
+        turn.value -= c.fine(-d, h.v.add(Math.abs(d), e.timeStamp));
+        if (Math.floor(was / STEP) !== Math.floor(turn.value / STEP)) buzz('notch');
+      }}
+      onPointerUp={stop} onPointerCancel={stop}><i /></div>
   );
 }

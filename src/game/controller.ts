@@ -14,6 +14,7 @@ import { radioLevel, radioPlaying, setListener } from '../radio/player';
 import { Stage, type CamMode } from '../render/stage';
 import { aimGuide } from './guide';
 import { buzz, strike } from './haptics';
+import { gain, Release, Speed } from './steer';
 
 export const speedOf = (p: number) => 0.12 + 8.3 * Math.pow(p, 1.7);
 const STRIKE = 0.1;
@@ -28,6 +29,10 @@ interface Anim {
   power: number; local: boolean;
 }
 
+type Kind = 'aim' | 'cue' | 'orbit';
+/** Distância que separa um toque de um arrasto, em pixels. */
+const DEG = Math.PI / 180;
+const DEAD = { touch: 6, mouse: 3 };
 const blank = (): Sample => ({ x: 0, y: 0, z: 0, wx: 0, wy: 0, wz: 0, vx: 0, vy: 0, st: St.Rest });
 
 export class Controller {
@@ -46,6 +51,12 @@ export class Controller {
   readonly push = signal(false);
   readonly placing = signal(false);
   readonly badSpot = signal(false);
+  /** A pessoa está girando a mira agora: a interface sai da frente. */
+  readonly aiming = signal(false);
+  /** Força sendo puxada: a mesa não aceita outro dedo. */
+  readonly pulling = signal(false);
+  /** Já mirou alguma vez nesta visita: a dica inicial não volta. */
+  readonly learned = signal(false);
   /** Primeira bola na linha de mira. */
   readonly target = signal<number | null>(null);
 
@@ -64,8 +75,13 @@ export class Controller {
   private last = 0;
   private sample = blank();
   private pointers = new Map<number, { x: number; y: number }>();
-  private drag: { id: number; x: number; y: number; sx: number; sy: number; t: number; kind: 'aim' | 'cue' | 'orbit'; moved: boolean } | null = null;
-  private pinch = 0;
+  private drag: { id: number; x: number; y: number; sx: number; sy: number; t: number; kind: Kind; moved: boolean; touch: boolean; right: boolean; ox: number; oy: number } | null = null;
+  private pinch: { d: number; x: number; y: number } | null = null;
+  private speed = new Speed();
+  private release = new Release();
+  /** Giro curto e animado até a bola tocada. */
+  private glide: { from: number; by: number; t: number } | null = null;
+  private held = { left: 0, right: 0 };
   private keys = new Set<string>();
   private smooth = { dx: 1, dy: 0, a: 0, b: 0, el: 0, pw: 0 };
   private chargeT = 0;
@@ -209,6 +225,8 @@ export class Controller {
     else if (this.wasMine || first) this.setCam(this.watchCam, false);
     if (mine && !this.wasMine) { sfx.ui('turn'); buzz('turn'); }
     this.wasMine = mine;
+    this.stage.resetTop();
+    this.regrab();
   }
 
   private setBalls(balls: BallPos[]) {
@@ -304,6 +322,8 @@ export class Controller {
       shot, by, falls: new Map(), gone: new Set(), power: Math.pow(Math.max(0, (shot.speed - 0.12) / 8.3), 1 / 1.7), local,
     };
     this.pull = 0.02 + this.anim.power * 0.2;
+    this.glide = null;
+    this.aiming.value = false;
     this.setDir(shot.dx, shot.dy);
     this.stage.setGuide(null);
     this.stage.setPockets(false, null);
@@ -397,8 +417,6 @@ export class Controller {
   }
 
   private refused = 0;
-  /** A pessoa está girando a mira agora (dedo, mouse ou régua). */
-  steering = false;
 
   private finish(no: number, by: Side) {
     const m = this.session.state.value?.match;
@@ -428,7 +446,7 @@ export class Controller {
     const v = aimGuide(tableOf(g.mode), balls, shot, full);
     // Um toque leve quando a mira pega outra bola boa de jogar, só com a mão na mira.
     const legal = v.first === null || this.push.value || legalTargets(g).includes(v.first);
-    if (mine && this.steering && v.first !== null && legal && v.first !== this.target.value) buzz('target');
+    if (mine && this.aiming.value && v.first !== null && legal && v.first !== this.target.value) buzz('target');
     this.target.value = v.first;
     // Só a mira completa escolhe a caçapa sozinha.
     if (mine && full && needsPocket(g) && !this.pocketManual) this.pocket.value = v.pocket;
@@ -453,7 +471,8 @@ export class Controller {
       this.stage.place(id, b.x, b.y, this.stage.g.spec.R + 0.22 * (1 - n / 0.35) ** 2);
     }
     this.stage.camMode = this.cam.value;
-    this.stage.setFocus(this.cue.x, this.cue.y, this.smooth.dx, this.smooth.dy);
+    // Com a branca na mão a câmera espera: se fosse atrás, a bola fugiria do dedo.
+    if (!this.placing.value) this.stage.setFocus(this.cue.x, this.cue.y, this.smooth.dx, this.smooth.dy, this.aimed());
     this.stage.updateCamera(dt);
     this.stage.pulse(radioLevel(), radioPlaying());
     setListener(this.stage.camera, this.stage.radioPos);
@@ -474,9 +493,8 @@ export class Controller {
     const s = this.smooth;
     const active = this.session.state.value?.phase === 'playing' && g.phase !== 'over';
     if (mine) {
-      const step = (this.keys.has('shift') ? 0.05 : 0.6) * dt;
-      if (this.keys.has('arrowleft')) this.rotate(step);
-      if (this.keys.has('arrowright')) this.rotate(-step);
+      this.turnByKeys(dt);
+      this.turnByGlide(dt);
       const t = this.tip.value, k = dt * 0.8;
       const ka = (this.keys.has('d') ? k : 0) - (this.keys.has('a') ? k : 0), kb = (this.keys.has('w') ? k : 0) - (this.keys.has('s') ? k : 0);
       if (ka || kb) this.setTip(t.a + ka, t.b + kb);
@@ -490,7 +508,7 @@ export class Controller {
       Object.assign(s, { dx: this.dx, dy: this.dy, a: this.tip.value.a, b: this.tip.value.b, pw: this.power.value });
       if (this.guideDirty) {
         this.minElev.value = cueFloor({ ...g, balls: this.balls }, { dx: this.dx, dy: this.dy, b: this.tip.value.b }, this.cue);
-        this.updateGuide(g, this.shot(Math.max(0.06, this.power.value || 0.4)), this.balls, true);
+        this.updateGuide(g, this.shot(Math.max(0.4, this.power.value)), this.balls, true);
         this.guideDirty = false;
         this.dirtyNet = true;
       }
@@ -525,7 +543,7 @@ export class Controller {
         this.pocket.value = a.pk;
         if (Math.abs(px - s.dx) + Math.abs(py - s.dy) > 1e-6 || this.guideDirty) {
           const c = Math.cos(s.el);
-          this.updateGuide(g, { dx: s.dx, dy: s.dy, speed: speedOf(Math.max(0.1, s.pw || 0.4)), a: s.a, b: s.b, ce: c, se: Math.sqrt(1 - c * c) }, this.balls, false);
+          this.updateGuide(g, { dx: s.dx, dy: s.dy, speed: speedOf(Math.max(0.4, s.pw)), a: s.a, b: s.b, ce: c, se: Math.sqrt(1 - c * c) }, this.balls, false);
           this.guideDirty = false;
         }
       } else if (this.guideDirty || !active) { this.stage.setGuide(null); this.guideDirty = !active; }
@@ -555,64 +573,72 @@ export class Controller {
     this.off.push(() => ro.disconnect());
 
     on(cv, 'pointerdown', (e) => {
+      // Enquanto uma mão puxa a força, a outra não estraga a mira.
+      if (this.pulling.value) return;
       cv.setPointerCapture(e.pointerId);
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.pointers.size === 2) { this.drag = null; this.placing.value = false; this.pinch = this.spread(); return; }
-      let kind: 'aim' | 'cue' | 'orbit' = this.cam.value === 'livre' || !this.myTurn || e.button === 2 ? 'orbit' : 'aim';
-      const p = this.stage.pick(e.clientX, e.clientY);
-      const g = this.view.value?.game;
-      if (p && this.myTurn && g?.inHand && Math.hypot(p.x - this.cue.x, p.y - this.cue.y) < this.stage.g.spec.R * (e.pointerType === 'touch' ? 3.4 : 2)) { kind = 'cue'; this.placing.value = true; }
-      this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), kind, moved: false };
-      if (kind === 'aim' && this.cam.value === 'topo' && !this.overPocket(e.clientX, e.clientY)) this.aimAt(e.clientX, e.clientY, false);
+      if (this.pointers.size === 2 && !this.drag?.moved) { this.drag = null; this.placing.value = false; this.pinch = this.spread(); return; }
+      if (this.pointers.size > 1) return;
+      this.grab(e.pointerId, e.clientX, e.clientY, e.pointerType === 'touch', e.button === 2);
     });
     on(cv, 'pointermove', (e) => {
       const p = this.pointers.get(e.pointerId);
       if (p) { p.x = e.clientX; p.y = e.clientY; }
-      if (this.pointers.size === 2) {
-        const s = this.spread();
-        if (this.pinch) this.zoom(this.pinch / s);
+      if (this.pinch) {
+        if (this.pointers.size !== 2) return;
+        const s = this.spread(), o = this.pinch;
         this.pinch = s;
+        if (this.cam.value === 'topo') this.stage.zoomTop(s.d / o.d, o, s);
+        else { this.zoom(o.d / s.d); this.tilt((s.y - o.y) * 0.5); }
+        return;
+      }
+      const d = this.drag;
+      if (!d || d.id !== e.pointerId || this.pulling.value) return;
+      if (!d.moved) {
+        const far = Math.hypot(e.clientX - d.sx, e.clientY - d.sy), dead = d.kind === 'cue' ? 2 : d.touch ? DEAD.touch : DEAD.mouse;
+        if (far < dead) return;
+        // Conta a partir daqui: a zona morta não vira um pulo.
+        d.moved = true;
+        d.x = e.clientX; d.y = e.clientY;
+        this.speed.reset(e.timeStamp);
+        this.release.reset();
+        if (d.kind === 'aim' && !d.right) { this.aiming.value = true; this.learned.value = true; }
+        if (d.kind !== 'cue') return;
+      }
+      const mx = e.clientX - d.x, my = e.clientY - d.y;
+      d.x = e.clientX; d.y = e.clientY;
+      if (d.kind === 'cue') this.moveCue(d, e.clientX, e.clientY);
+      else if (d.kind === 'orbit' || d.right) this.tilt(my, mx);
+      else this.steer(d, mx, my, e);
+    });
+    const up = (e: PointerEvent) => {
+      this.pointers.delete(e.pointerId);
+      if (this.pinch) {
+        this.pinch = null;
+        // O dedo que ficou assume, sem salto.
+        const [id, p] = [...this.pointers][0] ?? [];
+        if (id !== undefined && p) this.grab(id, p.x, p.y, true, false, true);
         return;
       }
       const d = this.drag;
       if (!d || d.id !== e.pointerId) return;
-      const mx = e.clientX - d.x, my = e.clientY - d.y;
-      d.x = e.clientX; d.y = e.clientY;
-      if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 5) d.moved = true;
-      const k = settings.value.sensitivity;
-      if (d.kind === 'cue') this.moveCue(e.clientX, e.clientY);
-      else if (d.kind === 'aim') {
-        if (this.cam.value === 'topo') { if (d.moved) this.aimAt(e.clientX, e.clientY, false); }
-        else {
-          this.rotate(-mx * 0.0021 * k * (e.shiftKey ? 0.12 : 1));
-          this.stage.pitch = Math.max(0.1, Math.min(1.25, this.stage.pitch + my * 0.004));
-        }
-      } else if (this.cam.value === 'livre') {
-        this.stage.orbit.yaw += mx * 0.006;
-        this.stage.orbit.pitch = Math.max(0.08, Math.min(1.45, this.stage.orbit.pitch + my * 0.005));
-      } else if (this.cam.value === 'mira') this.stage.pitch = Math.max(0.1, Math.min(1.25, this.stage.pitch + my * 0.004));
-    });
-    const up = (e: PointerEvent) => {
-      this.pointers.delete(e.pointerId);
-      this.pinch = 0;
-      const d = this.drag;
-      if (!d || d.id !== e.pointerId) return;
       this.drag = null;
+      this.aiming.value = false;
       if (d.kind === 'cue') { this.placing.value = false; this.badSpot.value = false; this.guideDirty = true; return; }
-      if (!d.moved && performance.now() - d.t < 400 && this.myTurn && e.button !== 2) {
-        const g = this.view.value!.game;
-        const pk = needsPocket(g) && !this.safety.value ? this.stage.pickPocket(e.clientX, e.clientY) : null;
-        if (pk !== null) this.choosePocket(pk);
-        else this.aimAt(e.clientX, e.clientY, true);
-      }
+      if (d.moved) {
+        const back = d.touch && d.kind === 'aim' ? this.release.undo(e.timeStamp) : null;
+        if (back !== null) this.setDir(Math.cos(back), Math.sin(back));
+      } else if (e.type === 'pointerup' && performance.now() - d.t < 400 && this.myTurn && !d.right) this.tap(e.clientX, e.clientY, d.touch);
     };
     on(cv, 'pointerup', up);
     on(cv, 'pointercancel', up);
+    on(window, 'orientationchange' as keyof WindowEventMap, () => this.dropGesture());
     on(cv, 'contextmenu', (e) => e.preventDefault());
     on(cv, 'wheel', (e) => {
       e.preventDefault();
-      if (e.shiftKey && this.myTurn) this.rotate((e.deltaY || e.deltaX) * -0.00004);
-      else this.zoom(Math.exp(e.deltaY * 0.0011));
+      if (e.shiftKey && this.myTurn) { const n = (e.deltaY || e.deltaX) / (e.deltaMode ? 3 : 100); this.rotate(-Math.max(-3, Math.min(3, n)) * 0.04 * DEG); return; }
+      const f = Math.exp(e.deltaY * (e.deltaMode ? 0.036 : 0.0011));
+      if (this.cam.value === 'topo') { const p = { x: e.clientX, y: e.clientY }; this.stage.zoomTop(1 / f, p, p); } else this.zoom(f);
     }, { passive: false });
 
     const typing = (e: Event) => /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement)?.tagName ?? '');
@@ -626,6 +652,7 @@ export class Controller {
         e.preventDefault();
       }
       this.keys.add(k);
+      if (!e.repeat && this.myTurn && (k === 'arrowleft' || k === 'arrowright')) this.rotate((k === 'arrowleft' ? 1 : -1) * (e.shiftKey ? 0.01 : 0.05) * DEG);
       if (k === ' ' && !e.repeat && this.myTurn) { this.spaceHeld = true; this.chargeT = 0; this.charging.value = true; }
       if (k === 'escape' && this.spaceHeld) { this.spaceHeld = false; this.charging.value = false; this.setPower(0); }
       if (k === '1') this.setCam('mira');
@@ -642,33 +669,123 @@ export class Controller {
         if (err) this.session.onError(err);
       }
     });
-    on(window, 'blur', () => { this.keys.clear(); if (this.spaceHeld) { this.spaceHeld = false; this.charging.value = false; this.setPower(0); } });
+    on(window, 'blur', () => { this.keys.clear(); this.dropGesture(); if (this.spaceHeld) { this.spaceHeld = false; this.charging.value = false; this.setPower(0); } });
   }
 
-  private overPocket(x: number, y: number) {
+  /** Começa um gesto de um dedo (ou do mouse) e decide o que ele controla. Encostar nunca muda nada. */
+  private grab(id: number, x: number, y: number, touch: boolean, right: boolean, rest = false) {
+    this.glide = null;
+    let kind: Kind = this.cam.value === 'livre' || !this.myTurn ? 'orbit' : 'aim', ox = 0, oy = 0;
     const g = this.view.value?.game;
-    return !!g && needsPocket(g) && !this.safety.value && this.stage.pickPocket(x, y) !== null;
+    if (!right && !rest && this.myTurn && g?.inHand) {
+      const c = this.stage.project(this.cue.x, this.cue.y);
+      const near = Math.max(touch ? 32 : 14, c.px * 1.3);
+      if (Math.hypot(c.x - x, c.y - y) < near) { kind = 'cue'; this.placing.value = true; ox = c.x - x; oy = c.y - y; }
+    }
+    this.drag = { id, x, y, sx: x, sy: y, t: rest ? 0 : performance.now(), kind, moved: false, touch, right, ox, oy };
   }
-  private spread() { const [a, b] = [...this.pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; }
+
+  /** A vez mudou com o dedo na tela: o gesto recomeça do zero, já com a função certa. */
+  private regrab() {
+    const d = this.drag;
+    this.placing.value = false;
+    this.aiming.value = false;
+    if (d) this.grab(d.id, d.x, d.y, d.touch, d.right, true);
+  }
+
+  dropGesture() {
+    this.drag = null;
+    this.pinch = null;
+    this.pointers.clear();
+    this.placing.value = false;
+    this.aiming.value = false;
+  }
+
+  /** Arrasto relativo: a mira anda com o movimento, não com o lugar do dedo. */
+  private steer(d: { touch: boolean }, mx: number, my: number, e: PointerEvent) {
+    const s = settings.value.sensitivity, curve = d.touch ? 'touch' : 'mouse', v = this.speed.add(Math.hypot(mx, my), e.timeStamp);
+    let px = -mx, top: number | undefined;
+    if (this.cam.value === 'topo') {
+      // De cima, o que vale é o movimento em volta da branca; rápido, a mira acompanha o dedo.
+      const c = this.stage.project(this.cue.x, this.cue.y), rx = e.clientX - c.x, ry = e.clientY - c.y, l = Math.max(40, Math.hypot(rx, ry));
+      px = (ry * mx - rx * my) / l;
+      top = 57.3 / l;
+    }
+    this.rotate(px * (e.shiftKey ? 0.012 * DEG : gain(curve, v, s, top)));
+    this.release.add(e.timeStamp, e.clientX, e.clientY, Math.atan2(this.dy, this.dx));
+  }
+
+  /** Régua de ajuste fino. Devolve quanto girou, em graus. */
+  fine(px: number, v: number): number {
+    const a = px * gain('wheel', v);
+    this.rotate(a);
+    return a / DEG;
+  }
+
+  private tilt(my: number, mx = 0) {
+    const st = this.stage, c = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+    if (this.cam.value === 'livre') { st.orbit.yaw += mx * 0.006; st.orbit.pitch = c(st.orbit.pitch + my * 0.005, 0.08, 1.45); }
+    else if (this.cam.value === 'mira') st.pitch = c(st.pitch + my * 0.004, 0.16, 1.1);
+  }
+
+  /** Toque sem arrastar: escolhe caçapa ou aponta para a bola tocada. No pano vazio não faz nada. */
+  private tap(x: number, y: number, touch: boolean) {
+    const g = this.view.value!.game;
+    const pk = needsPocket(g) && !this.safety.value ? this.stage.pickPocket(x, y) : null;
+    if (pk !== null) { this.choosePocket(pk); buzz('notch'); return; }
+    let best: BallPos | null = null, bd = Infinity;
+    for (const b of this.balls) {
+      if (b.id === 0) continue;
+      const s = this.stage.project(b.x, b.y), d = Math.hypot(s.x - x, s.y - y);
+      if (d < Math.max(touch ? 24 : 12, s.px * 1.15) && d < bd) { bd = d; best = b; }
+    }
+    if (!best) return;
+    const now = Math.atan2(this.dy, this.dx), to = Math.atan2(best.y - this.cue.y, best.x - this.cue.x);
+    let by = to - now;
+    by -= Math.round(by / (Math.PI * 2)) * Math.PI * 2;
+    // Atrás do taco, uma bola fora do campo da mira é toque sem querer.
+    if (this.cam.value === 'mira' && Math.abs(by) > 75 * DEG) return;
+    this.learned.value = true;
+    this.glide = { from: now, by, t: 0 };
+  }
+
+  private turnByGlide(dt: number) {
+    const g = this.glide;
+    if (!g) return;
+    g.t = Math.min(1, g.t + dt / 0.18);
+    const a = g.from + g.by * (1 - (1 - g.t) ** 3);
+    this.setDir(Math.cos(a), Math.sin(a));
+    if (g.t >= 1) this.glide = null;
+  }
+
+  /** Um toque na seta dá um passo mínimo; segurar acelera. */
+  private turnByKeys(dt: number) {
+    const slow = this.keys.has('shift');
+    for (const [k, dir] of [['left', 1], ['right', -1]] as const) {
+      this.held[k] = this.keys.has('arrow' + k) ? this.held[k] + dt : 0;
+      const t = this.held[k] - 0.25;
+      if (t > 0) this.rotate(dir * (slow ? 0.5 : Math.min(24, 2 + 18 * t * t)) * DEG * dt);
+    }
+  }
+
+  /** Bola visada, para a câmera caber as duas no quadro. */
+  private aimed() {
+    const id = this.target.value;
+    return id === null || !this.view.value || this.anim ? null : this.balls.find((b) => b.id === id) ?? null;
+  }
+
+  private spread() { const [a, b] = [...this.pointers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
 
   zoom(f: number) {
     const st = this.stage, c = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-    if (this.cam.value === 'mira') st.dist = c(st.dist * f, 0.42, 2);
-    else if (this.cam.value === 'topo') st.topZoom = c(st.topZoom / f, 1, 1.9);
-    else st.orbit.dist = c(st.orbit.dist * f, 1, 3.6);
+    if (this.cam.value === 'mira') st.dist = c(st.dist * f, 0.4, 1.8);
+    else if (this.cam.value === 'livre') st.orbit.dist = c(st.orbit.dist * f, 1, 3.6);
   }
 
-  private aimAt(cx: number, cy: number, snap: boolean) {
-    const p = this.stage.pick(cx, cy);
-    if (!p) return;
-    const R = this.stage.g.spec.R;
-    const b = snap ? this.balls.find((q) => q.id !== 0 && Math.hypot(q.x - p.x, q.y - p.y) < R * 1.5) : undefined;
-    const t = b ?? p;
-    if (Math.hypot(t.x - this.cue.x, t.y - this.cue.y) > R) this.setDir(t.x - this.cue.x, t.y - this.cue.y);
-  }
-
-  private moveCue(cx: number, cy: number) {
-    const p = this.stage.pick(cx, cy);
+  private moveCue(d: { sx: number; sy: number; ox: number; oy: number; touch: boolean }, cx: number, cy: number) {
+    // No toque, a branca sobe aos poucos até ficar 56 px acima do dedo, para dar para vê-la.
+    const k = d.touch ? Math.min(1, Math.hypot(cx - d.sx, cy - d.sy) / 70) : 0;
+    const p = this.stage.pick(cx + d.ox * (1 - k), cy + d.oy * (1 - k) - 56 * k);
     const g = this.view.value?.game;
     if (!p || !g?.inHand) return;
     const { L, W } = this.stage.g.spec, rc = this.stage.g.contactR;

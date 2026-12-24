@@ -5,7 +5,7 @@ import { tableGeometry, type TableGeometry } from '../physics/table';
 import { ballTexture, blobTexture, caquinhoTexture, CLOTHS, wallTexture, woodTexture } from './textures';
 import { BACK, FRAME } from '../rules/cue';
 import { CABINET, ROOM, stepLoose, type Loose, type Solid } from './loose';
-import type { GuideView } from '../game/guide';
+import type { GuideView, Pt } from '../game/guide';
 import { addGlow, AimGuide, PULSE, type Glow } from './aimline';
 import { buildTable } from './table';
 
@@ -30,16 +30,27 @@ export class Stage {
   readonly radioPos = new THREE.Vector3();
 
   camMode: CamMode = 'topo';
-  yaw = 0; pitch = 0.4; dist = 1.05;
+  pitch = 0.3; dist = 0.66;
   orbit = { yaw: 0.7, pitch: 0.55, dist: 2.7 };
-  topZoom = 1;
+  /** Zoom e deslocamento da vista de cima (metros). Voltam ao normal a cada tacada. */
+  private topZoom = 1;
+  private topPan = { x: 0, y: 0 };
   /** Inclinação do taco: a câmera da mira sobe junto para ele não tampar a jogada. */
   cueLift = 0;
   /** Espaço ocupado pela interface, em pixels, para centralizar a mesa no que sobra. */
   inset = { top: 0, right: 0, bottom: 0, left: 0 };
+  /** Colunas de botões dos lados: só a vista de cima desvia delas. */
+  side = { left: 0, right: 0 };
   private camPos = new THREE.Vector3(0, 3, 0.01);
   private camLook = new THREE.Vector3();
   private focus = { x: 0, y: 0, dx: 1, dy: 0 };
+  /** Distância até a bola visada, suavizada, para as duas caberem no quadro. */
+  private reach = 1;
+  private far: number | null = null;
+  private lift = 0;
+  private lastMode: CamMode | null = null;
+  /** Passagem entre câmeras: posição e giro partem de onde a imagem estava. */
+  private blend: { t: number; pos: THREE.Vector3; quat: THREE.Quaternion } | null = null;
   private snap = true;
 
   private table: THREE.Group | null = null;
@@ -454,32 +465,64 @@ export class Stage {
 
   /* --------------------------------------------------------------- câmera */
 
-  setFocus(x: number, y: number, dx: number, dy: number) { this.focus = { x, y, dx, dy }; }
+  setFocus(x: number, y: number, dx: number, dy: number, target: Pt | null = null) {
+    this.focus = { x, y, dx, dy };
+    this.far = target ? Math.hypot(target.x - x, target.y - y) : null;
+  }
   jump() { this.snap = true; }
 
-  /** Direção horizontal da câmera, para girar a mira no sentido do arrasto. */
+  /** Mesa em pé quando a tela está em pé, sem depender de quanto a interface ocupa. */
+  private get portrait() { return this.canvas.clientWidth < this.canvas.clientHeight; }
+
+  /** Área livre da vista de cima e quantos metros vale um pixel nela. */
+  private topFrame(zoom = this.topZoom) {
+    const { L, W } = this.g.spec, w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1, { inset } = this;
+    const right = inset.right + this.side.right, left = inset.left + this.side.left;
+    const fw = Math.max(80, w - left - right), fh = Math.max(80, h - inset.top - inset.bottom);
+    const halfL = L / 2 + FRAME + 0.03, halfW = W / 2 + FRAME + 0.03, p = this.portrait;
+    const wpp = Math.max((2 * (p ? halfW : halfL)) / fw, (2 * (p ? halfL : halfW)) / fh) / zoom;
+    return { w, h, left, right, wpp, halfL, halfW, cx: left + fw / 2, cy: inset.top + fh / 2 };
+  }
+
+  resetTop() { this.topZoom = 1; this.topPan = { x: 0, y: 0 }; }
+
+  /** Aproxima mantendo sob os dedos (ou o cursor) o mesmo ponto da mesa; mover os dedos arrasta o quadro. */
+  zoomTop(f: number, from: Pt, to: Pt) {
+    const r = this.canvas.getBoundingClientRect(), a = this.topFrame(), z = Math.max(1, Math.min(2.4, this.topZoom * f)), b = this.topFrame(z);
+    // Tela para mesa: em pé, cima é +x e direita é -y; deitada, direita é +x e cima é +y.
+    const world = (p: Pt, m: number) => { const sx = (p.x - r.left - a.cx) * m, sy = (p.y - r.top - a.cy) * m; return this.portrait ? { x: -sy, y: -sx } : { x: sx, y: -sy }; };
+    const p = world(from, a.wpp), q = world(to, b.wpp), mx = a.halfL * (1 - 1 / z), my = a.halfW * (1 - 1 / z);
+    this.topPan = { x: THREE.MathUtils.clamp(this.topPan.x + p.x - q.x, -mx, mx), y: THREE.MathUtils.clamp(this.topPan.y + p.y - q.y, -my, my) };
+    this.topZoom = z;
+  }
+
   updateCamera(dt: number) {
     this.clock += dt;
-    const { L, W } = this.g.spec;
     const pos = new THREE.Vector3(), look = new THREE.Vector3();
     const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
-    const { inset } = this;
-    const fw = Math.max(80, w - inset.left - inset.right), fh = Math.max(80, h - inset.top - inset.bottom);
-    let up = 0;
+    const { inset } = this, T = Math.tan((this.camera.fov * Math.PI) / 360);
+    let up = 0, right = inset.right, left = inset.left;
     if (this.camMode === 'topo') {
-      const portrait = fw < fh;
-      const halfL = L / 2 + FRAME + 0.03, halfW = W / 2 + FRAME + 0.03;
-      const t = Math.tan((this.camera.fov * Math.PI) / 360);
-      const needW = portrait ? halfW : halfL, needH = portrait ? halfL : halfW;
-      const d = Math.max((needH * h) / fh / t, (needW * w) / fw / (t * this.camera.aspect)) / this.topZoom;
-      pos.set(0, d, 0);
-      up = portrait ? 1 : 2;
+      const f = this.topFrame();
+      pos.set(this.topPan.x, (f.wpp * h) / 2 / T, -this.topPan.y);
+      look.set(this.topPan.x, 0, -this.topPan.y);
+      up = this.portrait ? 1 : 2;
+      right = f.right;
+      left = f.left;
     } else if (this.camMode === 'mira') {
       const { x, y, dx, dy } = this.focus;
-      const pitch = Math.min(1.35, Math.max(this.pitch, this.cueLift > 0.08 ? this.cueLift + 0.24 : 0));
-      const c = Math.cos(pitch) * this.dist, s = Math.sin(pitch) * this.dist;
-      P(x - dx * c, y - dy * c, 0.05 + s, pos);
-      P(x + dx * 0.32, y + dy * 0.32, 0.02, look);
+      this.lift = damp(this.lift, this.cueLift > 0.08 ? this.cueLift + 0.2 : 0, 6, dt);
+      this.reach = damp(this.reach, this.far ?? 1, 7, dt);
+      // Em pé sobra altura: um pouco mais de cima mostra mais mesa e menos parede.
+      const pitch = Math.min(1.35, Math.max(this.pitch + (w < h ? 0.1 : 0), this.lift)), dist = this.dist * (w < h ? 1.12 : 1);
+      const back = Math.cos(pitch) * dist, z = 0.05 + Math.sin(pitch) * dist;
+      P(x - dx * back, y - dy * back, z, pos);
+      // Branca um pouco abaixo do meio. Se a bola visada for sair por cima, a câmera olha mais para longe.
+      const free = Math.max(0.3, (h - inset.top - inset.bottom) / h), R = this.g.spec.R;
+      const near = Math.atan2(z - R, back), away = Math.atan2(z - R * 2, back + this.reach);
+      let down = near - Math.atan(0.24 * free * T);
+      down = Math.max(near - Math.atan(0.74 * free * T), Math.min(down, away + Math.atan(0.8 * free * T)));
+      P(x - dx * (back - Math.cos(down)), y - dy * (back - Math.cos(down)), z - Math.sin(down), look);
     } else {
       const o = this.orbit;
       const c = Math.cos(o.pitch) * o.dist;
@@ -487,7 +530,13 @@ export class Stage {
     }
     pos.x = THREE.MathUtils.clamp(pos.x, -4.2, 4.2);
     pos.z = THREE.MathUtils.clamp(pos.z, -3.4, 3.4);
-    const k = this.camMode === 'mira' ? 16 : 7;
+    // Trocar de câmera nunca corta nem rola a imagem de uma vez: passa de uma à outra.
+    if (this.lastMode !== this.camMode) {
+      if (this.lastMode && !this.snap) this.blend = { t: 0, pos: this.camera.position.clone(), quat: this.camera.quaternion.clone() };
+      this.lastMode = this.camMode;
+      this.snap = true;
+    }
+    const k = this.camMode === 'mira' ? 18 : 9;
     if (this.snap) { this.camPos.copy(pos); this.camLook.copy(look); this.snap = false; } else {
       for (const a of ['x', 'y', 'z'] as const) {
         this.camPos[a] = damp(this.camPos[a], pos[a], k, dt);
@@ -501,11 +550,33 @@ export class Stage {
       this.camera.position.z += 1e-4;
     } else this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.camLook);
-    // Desloca a imagem para o centro da área livre.
-    const ox = (inset.right - inset.left) / 2, oy = (inset.bottom - inset.top) / 2;
+    let ox = (right - left) / 2, oy = (inset.bottom - inset.top) / 2;
+    const b = this.blend;
+    if (b) {
+      b.t = calm.matches ? 1 : Math.min(1, b.t + dt / 0.42);
+      const e = b.t * b.t * (3 - 2 * b.t);
+      this.camera.position.lerpVectors(b.pos, this.camera.position, e);
+      this.camera.quaternion.slerpQuaternions(b.quat, this.camera.quaternion.clone(), e);
+      if (b.t >= 1) this.blend = null;
+    }
+    // Desloca a imagem para o centro da área livre, sem degrau.
+    if (this.offset) { ox = this.offset.x = damp(this.offset.x, ox, 9, dt); oy = this.offset.y = damp(this.offset.y, oy, 9, dt); } else this.offset = { x: ox, y: oy };
     this.camera.setViewOffset(w, h, ox, oy, w, h);
-    this.lamp.visible = this.camPos.y < 1.05;
-    this.scene.fog = this.camPos.y > 2.2 ? null : (this.scene.fog ?? new THREE.Fog('#0d0906', 4.5, 9));
+    this.camera.updateMatrixWorld();
+    this.lamp.visible = this.camera.position.y < 1.05;
+    this.scene.fog = this.camera.position.y > 2.2 ? null : (this.scene.fog ?? new THREE.Fog('#0d0906', 4.5, 9));
+  }
+  private offset: Pt | null = null;
+
+  private spot = new THREE.Vector3();
+  /** Onde uma bola aparece na tela (px da janela) e o raio dela em pixels. */
+  project(x: number, y: number): Pt & { px: number } {
+    const r = this.canvas.getBoundingClientRect(), v = P(x, y, this.g.spec.R, this.spot);
+    const px = (this.g.spec.R / this.camera.position.distanceTo(v) / Math.tan((this.camera.fov * Math.PI) / 360)) * (r.height / 2);
+    v.project(this.camera);
+    // Atrás da câmera: fora de alcance.
+    if (v.z > 1) return { x: -1e5, y: -1e5, px };
+    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height, px };
   }
 
   /** Ponto da mesa (na altura do centro das bolas) sob o ponteiro. */
