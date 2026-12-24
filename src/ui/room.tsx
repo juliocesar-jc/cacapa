@@ -2,6 +2,7 @@ import { useSignal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import { sfx } from '../audio/sfx';
 import type { Controller } from '../game/controller';
+import { buzz, canVibrate } from '../game/haptics';
 import { replier } from '../ai/talk';
 import { attachRadio, detachRadio } from '../radio/player';
 import { profile, saveSettings, settings, type Settings } from '../room/profile';
@@ -258,6 +259,7 @@ function SettingsDialog({ s, onClose }: { s: Session; onClose: () => void }) {
         <dt>Qualidade</dt><dd><Pick<Settings['quality']> label="Qualidade" value={v.quality} options={[['auto', 'Auto'], ['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta']]} onPick={(quality) => saveSettings({ quality })} /></dd>
       </dl>
       <SliderRow label="Sensibilidade da mira" value={v.sensitivity} min={0.3} max={2} step={0.05} format={percent} onInput={(sensitivity) => saveSettings({ sensitivity })}>Sensibilidade da mira</SliderRow>
+      {canVibrate && <Check checked={v.haptics} onChange={(haptics) => { saveSettings({ haptics }); buzz('turn'); }}>Vibrar nos momentos da jogada</Check>}
       <Check checked={v.hints} onChange={(hints) => saveSettings({ hints })}>Mostrar dicas na mesa</Check>
       <h3>Privacidade</h3>
       <Check checked={v.hideIp} onChange={(hideIp) => { saveSettings({ hideIp }); if (s.online.value) toast('Vale a partir da próxima vez que você entrar numa mesa.'); }}>Esconder meu IP dos outros jogadores</Check>

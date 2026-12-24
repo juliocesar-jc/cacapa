@@ -13,6 +13,7 @@ import { sfx } from '../audio/sfx';
 import { radioLevel, radioPlaying, setListener } from '../radio/player';
 import { Stage, type CamMode } from '../render/stage';
 import { aimGuide } from './guide';
+import { buzz, strike } from './haptics';
 
 export const speedOf = (p: number) => 0.12 + 8.3 * Math.pow(p, 1.7);
 const STRIKE = 0.1;
@@ -206,7 +207,7 @@ export class Controller {
     if (first) { this.watchCam = 'topo'; this.aimCam = 'mira'; }
     if (mine) this.setCam(m.game.inHand && m.game.phase !== 'break' ? 'topo' : this.aimCam, false);
     else if (this.wasMine || first) this.setCam(this.watchCam, false);
-    if (mine && !this.wasMine) sfx.ui('turn');
+    if (mine && !this.wasMine) { sfx.ui('turn'); buzz('turn'); }
     this.wasMine = mine;
   }
 
@@ -285,6 +286,7 @@ export class Controller {
     if (needsPocket(g) && !input.safety && input.pocket === null) { this.setPower(0); return 'Escolha a caçapa: clique em uma delas na mesa.'; }
     if (g.inHand && !validCue(g, this.cue.x, this.cue.y)) { this.setPower(0); return 'A branca não pode ficar aí.'; }
     const { before } = applyShot(g, input);
+    strike(p);
     this.view.value = { ...v, shotNo: v.shotNo + 1, animating: true };
     this.startAnim(v.shotNo + 1, before, input.shot, g.turn, 0, true);
     const err = this.session.shoot(input);
@@ -332,6 +334,7 @@ export class Controller {
         if (!silent) this.stage.release(e.a, s.vx, s.vy, 0.6);
       } else a.falls.set(e.a, { t: e.t, x: s.x, y: s.y, vx: s.vx, vy: s.vy, z: s.z, vz: 0, pocket: e.p });
       this.down.value = [...this.down.value, e.a];
+      if (!silent && a.local && e.k === 'pocket' && e.a !== 0) buzz('pocket');
     }
     if (silent) return;
     const pan = (x: number, y: number) => (this.cam.value === 'topo' ? x : (x * -this.dy + y * this.dx) * -1.4);
@@ -387,15 +390,17 @@ export class Controller {
       if (this.refused > 1) { this.refused = 0; this.anim = null; this.settle(); return; }
     } else this.refused = 0;
     if (t > a.sim.duration + 0.25) {
-      if (m && m.shotNo >= a.no) { this.anim = null; this.finish(a.no); }
+      if (m && m.shotNo >= a.no) { this.anim = null; this.finish(a.no, a.by); }
       else if (!this.session.shotPending && a.local) { this.anim = null; this.settle(); }
       else if (!m) this.anim = null;
     }
   }
 
   private refused = 0;
+  /** A pessoa está girando a mira agora (dedo, mouse ou régua). */
+  steering = false;
 
-  private finish(no: number) {
+  private finish(no: number, by: Side) {
     const m = this.session.state.value?.match;
     const v = this.view.value;
     if (!m || !v) return;
@@ -404,8 +409,8 @@ export class Controller {
     if (same) {
       this.settle();
       const l = m.game.last;
-      if (l?.fouls.length) sfx.ui('foul');
-      if (m.game.phase === 'over') sfx.ui('win');
+      if (l?.fouls.length) { sfx.ui('foul'); if (by === this.mySide) buzz('foul'); }
+      if (m.game.phase === 'over') { sfx.ui('win'); if (m.game.winner === this.mySide) buzz('win'); }
     }
   }
 
@@ -421,10 +426,13 @@ export class Controller {
     }
     const full = rule === 'completa';
     const v = aimGuide(tableOf(g.mode), balls, shot, full);
+    // Um toque leve quando a mira pega outra bola boa de jogar, só com a mão na mira.
+    const legal = v.first === null || this.push.value || legalTargets(g).includes(v.first);
+    if (mine && this.steering && v.first !== null && legal && v.first !== this.target.value) buzz('target');
     this.target.value = v.first;
     // Só a mira completa escolhe a caçapa sozinha.
     if (mine && full && needsPocket(g) && !this.pocketManual) this.pocket.value = v.pocket;
-    this.stage.setGuide({ ...v, legal: v.first === null || this.push.value || legalTargets(g).includes(v.first), dim: !mine });
+    this.stage.setGuide({ ...v, legal, dim: !mine });
   }
 
   /* --------------------------------------------------------------- quadro */
@@ -457,7 +465,7 @@ export class Controller {
     const m = this.session.state.value?.match;
     if (!this.myTurn || !m?.deadline || m.pausedAt !== null) return;
     const left = Math.ceil((m.deadline - this.session.now()) / 1000);
-    if (left <= 5 && left > 0 && left !== this.lastTick) { this.lastTick = left; sfx.ui('tick'); }
+    if (left <= 10 && left > 0 && left !== this.lastTick) { if (left === 10) buzz('hurry'); if (left <= 5) sfx.ui('tick'); this.lastTick = left; }
   }
 
   private idle(v: View, dt: number) {

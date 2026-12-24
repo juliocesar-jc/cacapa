@@ -26,9 +26,11 @@ export interface Settings {
   cloth: 'verde' | 'azul' | 'vinho';
   /** Não abre canal direto: os outros não veem meu IP, mas a mesa fica mais lenta. */
   hideIp: boolean;
+  /** Vibração nos momentos que pedem confirmação na mão. */
+  haptics: boolean;
 }
 export const settings = signal<Settings>(read('cacapa.ajustes', {
-  sfx: 0.8, music: 0.55, speaker: true, radioOn: true, quality: 'auto', shotCam: 'segue', sensitivity: 1, hints: true, cloth: 'verde', hideIp: false,
+  sfx: 0.8, music: 0.55, speaker: true, radioOn: true, quality: 'auto', shotCam: 'segue', sensitivity: 1, hints: true, cloth: 'verde', hideIp: false, haptics: true,
 }));
 export function saveSettings(p: Partial<Settings>) {
   settings.value = { ...settings.value, ...p };
