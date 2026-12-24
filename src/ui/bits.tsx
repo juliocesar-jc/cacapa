@@ -1,0 +1,101 @@
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { signal } from '@preact/signals';
+import type { Mode } from '../rules';
+import { ballColor, isStripe } from '../render/textures';
+
+export function Ball({ id, mode, dim, hit }: { id: number; mode: Mode; dim?: boolean; hit?: boolean }) {
+  const c = ballColor(mode, id);
+  return (
+    <svg class={`ball${dim ? ' dim' : ''}${hit ? ' hit' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="11.4" fill={isStripe(mode, id) ? '#f4efe1' : c} />
+      {isStripe(mode, id) && <path d="M2 6.6h20a11.4 11.4 0 0 1 0 10.8H2A11.4 11.4 0 0 1 2 6.6Z" fill={c} />}
+      <circle cx="12" cy="12" r="6" fill="#f4efe1" />
+      <text x="12" y="15.4" text-anchor="middle" font-size={id > 9 ? 8.6 : 9.6} font-weight="700" fill="#17110d">{id}</text>
+    </svg>
+  );
+}
+
+export function Avatar({ photo, nick, hue, size = 36, off }: { photo?: string; nick: string; hue: number; size?: number; off?: boolean }) {
+  return (
+    <span class={`avatar${off ? ' off' : ''}`} style={{ width: `${size}px`, height: `${size}px`, fontSize: `${size * 0.44}px`, background: `hsl(${hue} 42% 38%)` }}>
+      {photo ? <img src={photo} alt="" /> : (nick.trim()[0] ?? '?').toUpperCase()}
+    </span>
+  );
+}
+
+const PATHS: Record<string, string> = {
+  people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6 9c0-3.6 2.7-6 6-6s6 2.4 6 6M16 4.5a3.2 3.2 0 0 1 0 6.2M17.5 14.3c2.2.7 3.5 2.9 3.5 5.7',
+  chat: 'M4 5h16v11H10l-5 4v-4H4Z',
+  radio: 'M4 9h16v11H4zM7 9l9-5M8.5 17a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM14.5 13h3M14.5 16h3',
+  gear: 'M5 7h9M18 7h1M5 17h1M10 17h9M16 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM8 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
+  book: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3ZM5 17a3 3 0 0 1 3-3h11M9 8h6',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1',
+  exit: 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9',
+  play: 'M7 5l12 7-12 7Z', pause: 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z', next: 'M5 5l10 7-10 7ZM17 5h2v14h-2z',
+  up: 'M6 14l6-6 6 6', x: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5',
+  aim: 'M12 3v5M12 16v5M3 12h5M16 12h5M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z', top: 'M3 7h18v10H3zM12 7v10', orbit: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM21 12c0 2.5-4 4.5-9 4.5S3 14.5 3 12s4-4.5 9-4.5M18 4.5l3 3-3.5 2',
+  sound: 'M4 10v4h4l5 4V6L8 10ZM16.5 9a4 4 0 0 1 0 6',
+};
+const SOLID = new Set(['play', 'pause', 'next']);
+export function Icon({ n, size = 20 }: { n: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill={SOLID.has(n) ? 'currentColor' : 'none'} stroke={SOLID.has(n) ? 'none' : 'currentColor'} stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d={PATHS[n]} />
+    </svg>
+  );
+}
+
+export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
+  return (
+    <dialog ref={ref} class={wide ? 'wide' : ''} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      <header><h2>{title}</h2><button class="icon" aria-label="Fechar" onClick={onClose}><Icon n="x" /></button></header>
+      <div class="body">{children}</div>
+    </dialog>
+  );
+}
+
+export function Pick<T extends string | number>({ value, options, onPick, label, disabled }: { value: T; options: [T, string][]; onPick: (v: T) => void; label: string; disabled?: boolean }) {
+  return (
+    <div class="pick" role="radiogroup" aria-label={label}>
+      {options.map(([v, t]) => (
+        <button key={v} role="radio" aria-checked={v === value} disabled={disabled} onClick={() => onPick(v)}>{t}</button>
+      ))}
+    </div>
+  );
+}
+
+export interface Toast { id: number; text: string; tone: 'foul' | 'info' | 'good' }
+export const toasts = signal<Toast[]>([]);
+let tid = 0;
+export function toast(text: string, tone: Toast['tone'] = 'info', ms = 4200) {
+  if (toasts.value.some((t) => t.text === text)) return;
+  const id = ++tid;
+  toasts.value = [...toasts.value.slice(-2), { id, text, tone }];
+  setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, ms);
+}
+
+/** Força nova leitura do relógio a cada `ms`. */
+export function useTick(ms: number, on = true) {
+  const [, set] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => set((n) => n + 1), ms);
+    return () => clearInterval(t);
+  }, [ms, on]);
+}
+
+export async function copyText(t: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(t); return true; } catch {
+    const a = document.createElement('textarea');
+    a.value = t;
+    document.body.append(a);
+    a.select();
+    const ok = document.execCommand('copy');
+    a.remove();
+    return ok;
+  }
+}
+export const clock = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
