@@ -86,7 +86,7 @@ npm run build && npx vite preview --port 4517
 npm run e2e
 ```
 
-`npm run e2e -- fila` roda só um. `rede`, `ponte`, `radio` e `caixa` precisam de internet.
+`npm run e2e -- fila` roda só um. `rede`, `ponte`, `vozrede`, `radio` e `caixa` precisam de internet.
 
 ## Publicar
 

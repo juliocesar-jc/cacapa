@@ -555,6 +555,17 @@ const tests = {
     ok(true, 'a partida não percebe nada');
     return [A, B, C];
   },
+  /** Voz com o encontro de verdade, entre dois navegadores que não se conhecem. Precisa de internet. */
+  async vozrede(b) {
+    const [A, B] = await duo(b, { net: 'real', apart: true });
+    for (const p of [A, B]) { await p.click('[aria-label^="Conversa"]'); await p.click('text=Entrar na voz'); }
+    const heard = (p) => p.evaluate(async () => { const c = [...window.cacapa.session.value.voice.calls.values()][0]; let n = 0; if (c) (await c.pc.getStats()).forEach((r) => { if (r.type === 'inbound-rtp') n = r.totalAudioEnergy ?? 0; }); return n; });
+    await until(async () => (await heard(A)) > 0 && (await heard(B)) > 0, 'som pela rede real', 40000);
+    ok(true, 'som chega nos dois sentidos pela internet');
+    await play([A, B], 0.5); await synced([A, B], 'jogo com voz');
+    ok(true, 'e a partida segue');
+    return [A, B];
+  },
   /** Aplicativo: instala, abre sem internet e joga contra o bot. Precisa do build, não do servidor de desenvolvimento. */
   async pwa(b) {
     const ctx = await b.newContext({ viewport: { width: 1000, height: 620 } }), p = await ctx.newPage();
