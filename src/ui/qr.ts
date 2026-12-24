@@ -2,9 +2,9 @@ import { encode } from 'uqr';
 
 /** Um caminho só para o SVG: módulos arredondados que se emendam na horizontal, sem os três alvos dos cantos. */
 export function qrPath(text: string) {
-  const { data, size } = encode(text, { ecc: 'H', border: 0 });
+  const { data, size } = encode(text, { ecc: 'Q', border: 0 });
   const eye = (r: number, c: number) => (r < 7 && (c < 7 || c >= size - 7)) || (r >= size - 7 && c < 7);
-  // Miolo livre para a bola 8. A correção de erro "H" recupera até 30% do código; aqui somem uns 5%.
+  // Miolo livre para a bola 8. A correção de erro "Q" recupera até 25% do código; aqui somem uns 5%.
   const hole = Math.floor(size * 0.22 / 2) + 0.5, mid = size / 2;
   const on = (r: number, c: number) => !!data[r]?.[c] && !eye(r, c) && Math.hypot(r + 0.5 - mid, c + 0.5 - mid) > hole;
   let d = '';

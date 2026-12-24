@@ -7,6 +7,7 @@ import { autoLevel, AUTO_WO, CLAIM_AFTER, member } from '../room/state';
 import { settings } from '../room/profile';
 import { Avatar, Ball, clock, Icon, useTick } from './bits';
 import { tip } from './controls';
+import { compact } from './menu';
 import { FineAim, PowerBar, SpinControl } from './shot';
 import { aimText, BOTS, DECISIONS, groupName, handText, lastShotText, objective, optionText, REASONS } from './text';
 
@@ -102,7 +103,7 @@ export function Scoreboard({ s, c }: { s: Session; c: Controller }) {
       <div class="mid">
         {race > 1 && m ? <><b>{m.wins[0]}</b><small>até {race}</small><b>{m.wins[1]}</b></>
           : g.mode === 'bola9' || g.mode === 'brasileira' ? <div class="vez"><small>{g.mode === 'bola9' ? 'menor' : 'da vez'}</small>{lowest(g) < 99 && <Ball id={lowest(g)} mode={g.mode} />}</div>
-            : <small>contra</small>}
+            : <small class="bare">contra</small>}
       </div>
       <Plate s={s} c={c} k={1} open={open} />
       <ShotClock s={s} c={c} />
@@ -121,9 +122,10 @@ export function Status({ s, c }: { s: Session; c: Controller }) {
   const mine = c.mySide === g.turn && !g.pending;
   const who = g.pending ? g.pending.who : g.turn;
   const auto = autoLevel(member(st, v.players[who]));
+  const text = `${g.turn}${objective(g)}${last?.text ?? ''}`;
   const aim = mine ? aimText(g, c.target.value, c.push.value) : null;
   return (
-    <div class="status" aria-live="polite">
+    <div class="status" aria-live="polite" key={text}>
       {last && <p class={`last ${last.tone}`}>{cap(last.text)}</p>}
       <p class="now">
         {g.pending && g.pending.who !== c.mySide ? `${cap(name(who))} está decidindo.`
@@ -141,6 +143,8 @@ export function Controls({ s, c }: { s: Session; c: Controller }) {
   const mine = c.myTurn;
   const groups = g.mode === 'bola8' || g.mode === 'parimpar';
   const cams = [['mira', 'aim', 'Mira'], ['topo', 'top', 'De cima'], ['livre', 'orbit', 'Livre']] as const;
+  // Tela pequena: um botão só, com a câmera para onde ele leva.
+  const next = c.cam.value === 'mira' ? cams[1] : cams[0];
   const m = st.match, side = c.mySide;
   useTick(500, mine && !!m?.deadline);
   const ext = mine && side !== null && m?.deadline && !m.extension[side] && m.deadline - s.now() < 20000;
@@ -149,7 +153,7 @@ export function Controls({ s, c }: { s: Session; c: Controller }) {
   return (
     <>
       <nav class="cams" aria-label="Câmera">
-        {cams.map(([k, i, t], n) => <button key={k} aria-pressed={c.cam.value === k} aria-label={t} onClick={() => c.setCam(k)} {...tip({ mira: 'Atrás do taco, para executar', topo: 'De cima, para escolher a jogada', livre: 'Gire em volta da mesa' }[k], String(n + 1))}><Icon n={i} /><span>{t}</span></button>)}
+        {compact.value ? <button aria-label={`Câmera: ${next[2].toLowerCase()}`} onClick={() => c.setCam(next[0])}><Icon n={next[1]} size={22} /><span>{next[2]}</span></button> : cams.map(([k, i, t], n) => <button key={k} aria-pressed={c.cam.value === k} aria-label={t} onClick={() => c.setCam(k)} {...tip({ mira: 'Atrás do taco, para executar', topo: 'De cima, para escolher a jogada', livre: 'Gire em volta da mesa' }[k], String(n + 1))}><Icon n={i} /><span>{t}</span></button>)}
       </nav>
       {mine && (
         <>
@@ -157,14 +161,14 @@ export function Controls({ s, c }: { s: Session; c: Controller }) {
             {g.canPass && <button onClick={() => s.option('pass')} {...tip(optionText('pass', g).hint)}>Devolver a vez</button>}
             {g.canPush && <button aria-pressed={c.push.value} onClick={() => c.setPush(!c.push.value)} {...tip('Nesta tacada não importa acertar a menor nem tocar tabela. Depois, o adversário joga ou devolve a vez.')}>Push-out</button>}
             {groups && g.call === 'todas' && g.phase === 'play' && <button aria-pressed={c.safety.value} onClick={() => { c.safety.value = !c.safety.value; }} {...tip('Passa a vez mesmo se encaçapar')}>Defesa</button>}
-            {needsPocket(g) && !c.safety.value && <span class={`tag${pocket === null ? ' ask-pocket' : ''}`}>{pocket === null ? 'Clique na caçapa' : 'Caçapa escolhida'}</span>}
-            {g.inHand && c.cam.value === 'topo' && <button onClick={() => c.setCam('mira')}>Mirar daqui</button>}
+            {needsPocket(g) && !c.safety.value && <span class={`tag${pocket === null ? ' ask-pocket' : ''}`}>{pocket === null ? (touch ? 'Toque na caçapa' : 'Clique na caçapa') : 'Caçapa escolhida'}</span>}
+            {g.inHand && c.cam.value === 'topo' && !compact.value && <button onClick={() => c.setCam('mira')}>Mirar daqui</button>}
             {ext && <button onClick={() => s.dispatch({ t: 'extend' })} {...tip('Uma vez por partida')}>+30 s</button>}
           </div>
           <FineAim c={c} />
           <SpinControl c={c} />
           <PowerBar s={s} c={c} />
-          {settings.value.hints && side !== null && (m?.stats[side].shots ?? 0) < 3 && <p class="help">{touch ? 'Arraste a mesa para mirar. Puxe o taco para baixo e solte.' : 'Arraste para mirar. Puxe o taco para baixo e solte.'}</p>}
+          {settings.value.hints && side !== null && !c.learned.value && (!compact.value || c.cam.value === 'mira') && (m?.stats[side].shots ?? 0) < 3 && <p class="help">{touch ? 'Arraste em qualquer lugar para mirar.' : 'Arraste para mirar. Puxe o taco para baixo e solte.'}</p>}
         </>
       )}
     </>
@@ -267,12 +271,15 @@ const cap = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : '');
 export function useInset(c: Controller, drawer: boolean, playing: boolean, lobby: boolean) {
   useEffect(() => {
     const f = () => {
-      const w = innerWidth, h = innerHeight, small = w < 820, low = h < 520;
+      const w = innerWidth, h = innerHeight, small = w <= 820, tight = compact.value, wide = tight && h <= 520;
+      const css = getComputedStyle(document.documentElement), safe = (k: string) => parseFloat(css.getPropertyValue('--safe-' + k)) || 0;
+      c.stage.side = playing ? { left: wide ? 68 : 0, right: tight ? 68 : 112 } : { left: 0, right: 0 };
       c.stage.inset = lobby && !small ? { top: 0, bottom: 0, left: 470, right: drawer ? 350 : 0 }
-        : { top: playing ? (low ? 62 : 118) : 0, bottom: playing ? (low ? 10 : small ? 206 : 84) : 0, left: low || small ? 8 : 24, right: (drawer && !small ? 350 : 0) + (playing ? (small && !low ? 8 : 112) : 0) };
+        : tight ? { top: playing ? (wide ? 56 : 74) + safe('t') : 0, bottom: playing ? (wide ? 62 : 84) + safe('b') : 0, left: 8 + safe('l'), right: 8 + safe('r') }
+          : { top: playing ? 118 : 0, bottom: playing ? 84 : 0, left: 0, right: drawer ? 350 : 0 };
     };
     f();
     addEventListener('resize', f);
     return () => removeEventListener('resize', f);
-  }, [c, drawer, playing, lobby]);
+  }, [c, drawer, playing, lobby, compact.value]);
 }

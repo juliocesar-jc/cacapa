@@ -39,6 +39,7 @@ const PATHS: Record<string, string> = {
   sound: 'M4 10v4h4l5 4V6L8 10ZM16.5 9a4 4 0 0 1 0 6', mute: 'M4 10v4h4l5 4V6L8 10ZM17 9.5l5 5M22 9.5l-5 5',
   tilt: 'M3 20h18M4 17L20 6', help: 'M9 9a3 3 0 1 1 4.2 2.8c-.8.4-1.2 1-1.2 2.2M12 17.5v.1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z',
   keys: 'M3 7h18v10H3zM7 11h.1M11 11h.1M15 11h.1M8 14h8', paste: 'M9 5H6v15h12V5h-3M9 3h6v4H9z', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM16 16l5 5',
+  menu: 'M4 7h16M4 12h16M4 17h16', turn: 'M4 8h9v12H4zM16 11h4v9h-4M8 4.5h5a5 5 0 0 1 5 3.500M20.500 5.500L18 8l-2.500-2', shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
   qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.5v2.5H14zM20 14v2.5M17 20h3v-1M14 20h.1', share: 'M12 15V4M8 7.5L12 3.5l4 4M5 12v8h14v-8',
   down: 'M6 10l6 6 6-6', flag: 'M5 21V4M5 5h13l-3 4 3 4H5',
 };

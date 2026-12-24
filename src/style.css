@@ -1,4 +1,7 @@
 :root {
+  --safe-t: env(safe-area-inset-top, 0px); --safe-r: env(safe-area-inset-right, 0px); --safe-b: env(safe-area-inset-bottom, 0px); --safe-l: env(safe-area-inset-left, 0px);
+  /* Margem da tela pequena, já fora do recorte da câmera e da barra do sistema. */
+  --t: calc(8px + var(--safe-t)); --rt: calc(8px + var(--safe-r)); --b: calc(8px + var(--safe-b)); --l: calc(8px + var(--safe-l));
   --ink: #17110d;
   --panel: #1f1712f2;
   --panel-2: #2c211a;
@@ -304,65 +307,95 @@ p.invite-url { font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
 .toasts p { background: var(--bone); color: var(--ink); font-weight: 600; padding: 10px 16px; border-radius: var(--r); box-shadow: 0 6px 22px #0008; overflow-wrap: anywhere; }
 .toasts .foul { background: #ffd2c7; }
 
-/* telas estreitas e baixas */
+/* A mesa manda: enquanto se mira ou se puxa a força, o resto sai da frente e volta em seguida. */
+.room > :is(.score, .status, .cams, .spin, .fine, .calls, .help, .dock, .bubbles, .top) { transition: opacity .25s .25s; }
+.pulling > :is(.fine, .spin, .cams, .calls, .help) { opacity: .25; transition: opacity .12s; }
+
+/* telas estreitas */
 @media (max-width: 1180px) {
-  .invite span, .cams span { display: none; }
+  .top .wide span, .cams span { display: none; }
   .score { width: min(620px, calc(100% - 454px)); }
 }
 @media (max-width: 1080px) { .with-drawer :is(.fine, .help) { display: none; } .cams { top: 66px; } }
 @media (max-width: 960px) and (min-width: 821px) { .score { grid-template-columns: minmax(130px, 1fr) auto minmax(130px, 1fr); } .plate { padding: 7px 9px; gap: 8px; } .more-mark { display: none; } }
+@media (pointer: coarse) { .pick button { min-height: 44px; } button.ask { width: 44px; min-height: 44px; } .slider { height: 44px; } .slider .rail { inset: 19px 0; } .slider .thumb { top: 12px; } .queue .icon { width: 44px; min-height: 44px; } .seat > .icon { width: 44px; min-height: 44px; } button.icon { width: 44px; min-height: 44px; } }
+
+/* menu da tela pequena */
+button.menu-btn { position: relative; width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 10px; } .menu-btn .count { position: absolute; top: -4px; right: -4px; }
+.menu { position: absolute; right: 0; top: calc(100% + 6px); width: 226px; max-height: calc(100dvh - 76px - var(--safe-t) - var(--safe-b)); overflow-y: auto; background: #1f1712; border-radius: 12px; padding: 6px; display: grid; box-shadow: 0 10px 34px #000a; animation: drop .14s ease-out; }
+.top .menu button { justify-content: flex-start; background: none; border: 0; min-height: 44px; padding: 0 12px; gap: 13px; font-size: 15px; } .menu .count { margin-left: auto; } .top .menu button[aria-pressed='true'] { background: #f3ecd61c; color: var(--mustard); }
+
+/* tela pequena, em pé ou deitada */
 @media (max-width: 820px), (max-height: 520px) {
-  .with-drawer :is(.fine, .spin, .power, .calls, .cams) { display: none; }
+  .with-drawer :is(.fine, .spin, .power, .calls, .cams, .help, .status) { display: none; }
   .with-drawer .card { left: 50%; max-width: none; }
+  .room:is(.aiming, .pulling, .rolling) > :is(.status, .cams, .spin, .calls, .help, .dock:not(.big), .bubbles, .top) { opacity: 0; pointer-events: none; transition: opacity .12s; }
+  .room:is(.aiming, .pulling) > .score { opacity: .4; transition: opacity .12s; }
+  .aiming > .power { opacity: 0; transition: opacity .12s; } .power { transition: opacity .25s .25s; }
+  .pulling > .fine { opacity: 0; }
+  .rolling > .top { opacity: .5 !important; pointer-events: auto !important; }
+
+  .top { top: var(--t); right: var(--rt); z-index: 4; }
+  .score { top: var(--t); left: var(--l); right: calc(var(--rt) + 50px); width: auto; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); border-radius: 10px; }
+  .plate { padding: 3px 7px; gap: 7px; min-height: 44px; } .plate.p0 { border-radius: 10px 0 0 10px; } .plate.p1 { border-radius: 0 10px 10px 0; } .plate .avatar { width: 28px !important; height: 28px !important; font-size: 13px !important; } .more-mark { display: none; }
+  .who strong { font-size: 14px; } .plate em { display: none; } .plate .ball { width: 13px; height: 13px; margin-right: -1px; } .balls { gap: 1px; min-height: 15px; } .note { font-size: 12px; }
+  .mid { padding: 0 7px; gap: 6px; } .mid:has(.bare) { padding: 0; } .bare { display: none; } .mid b { font-size: 20px; } .vez { gap: 0; } .vez small { font-size: 11px; } .vez .ball { width: 22px; height: 22px; } .points { font-size: 22px; }
+  .clock { height: 4px; } .clock.low { height: 16px; } .clock.low b { font-size: 12px; line-height: 16px; }
+  .ficha { max-width: calc(100vw - 16px); }
+
+  /* Diz o que mudou e sai; só o aviso de falta fica. */
+  .status { top: calc(var(--t) + 56px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); justify-items: center; text-align: center; gap: 4px; }
+  .status p { font-size: 13px; padding: 4px 10px; text-wrap: balance; } .status :is(.now, .last, .soft) { animation: say 3.4s ease-in forwards; } .status .last { animation-duration: 4.6s; }
+
+  .cams { top: auto; right: var(--rt); bottom: calc(var(--b) + 130px + min(250px, 36dvh)); border-radius: 12px; }
+  .cams button { width: 58px; min-height: 52px; padding: 0; flex-direction: column; gap: 1px; } .cams button span { display: block; font-size: 11px; font-weight: 500; }
+  .spin { right: auto; left: var(--l); bottom: var(--b); }
+  button.spin-mini { width: 60px; min-height: 60px; height: 60px; padding: 0; border-radius: 50%; background: var(--panel); }
+  .spin-mini .face { width: 46px; height: 46px; } .spin-mini .chalk { width: 13px; height: 13px; } .spin-mini .lbl { display: none; }
+  .spin-mini .deg { position: absolute; left: 50%; bottom: -5px; translate: -50% 0; margin: 0; padding: 1px 6px; border-radius: 8px; background: var(--ink); font-size: 11px; white-space: nowrap; }
+  .room:has(.spin-panel) > :is(.help, .calls, .cams) { visibility: hidden; }
+  .spin-panel { background: #1f1712; position: fixed; left: var(--l); right: var(--rt); bottom: calc(var(--b) + 72px); width: auto; max-width: 420px; grid-template-columns: 142px 1fr; gap: 4px 14px; padding: 12px; align-items: center; }
+  .spin-panel > p { display: none; } .spin-panel header { grid-column: 2; flex-direction: column; align-items: flex-start; justify-content: end; gap: 2px; height: 100%; } .spin-panel header strong { font-size: 16px; } .spin-panel header .link { padding-left: 0; }
+  .face.big { width: 142px; height: 142px; margin: 0; grid-row: 1 / 3; grid-column: 1; } .tilt { grid-column: 2; grid-template-columns: 1fr; padding-top: 6px; gap: 0; } .tilt svg { display: none; } .tilt small { font-size: 11px; }
+  .fine { left: calc(var(--l) + 72px); right: var(--rt); bottom: calc(var(--b) + 4px); width: auto; translate: none; height: 52px; border-radius: 14px; }
+  .fine i { top: 9px; bottom: 9px; }
+  .power { right: var(--rt); bottom: calc(var(--b) + 76px); width: 58px; } .power .track { height: min(250px, 36dvh); }
+  .calls { top: auto; right: calc(var(--rt) + 100px); left: calc(var(--l) + 36px); bottom: calc(var(--b) + 76px); flex-flow: row wrap; justify-content: center; align-items: center; } .calls button { min-height: 44px; }
+  .help { left: calc(var(--l) + 72px); right: calc(var(--rt) + 70px); bottom: calc(var(--b) + 84px); translate: none; white-space: normal; text-align: center; text-wrap: balance; } .calls:not(:empty) ~ .help { display: none; }
+
+  .toasts { top: calc(var(--t) + 58px); } .toasts p { padding: 8px 14px; font-size: 14px; }
+  .bubbles { top: calc(var(--t) + 58px); bottom: auto; left: 50%; translate: -50% 0; width: max-content; max-width: min(300px, calc(100% - 130px)); justify-items: center; } .bubbles p { font-size: 13px; padding: 5px 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; animation: say 4s ease-in forwards; } .bubbles p:not(:last-child) { display: none; }
+  /* Música: fica só o vídeo pequeno, abaixo do placar. O resto está no menu. */
+  .dock { top: calc(var(--t) + 58px); bottom: auto; left: var(--l); padding: 3px; max-width: 60%; } .dock.idle:not(.big) { display: none; } .dock .video { width: 64px; height: 36px; } .dock:not(.big) :is(.icon, .title) { display: none; }
+  .lobby ~ .dock, .lobby ~ .bubbles { left: var(--l); } .lobby ~ .bubbles { left: 50%; } .lobby ~ .dock:not(.big) { display: none; }
+  .card { bottom: calc(var(--b) + 78px); padding: 15px 16px; }
+  .netbar { bottom: calc(var(--b) + 80px); }
 }
-@media (pointer: coarse) { .pick button { min-height: 40px; } button.ask { width: 40px; min-height: 40px; } .slider { height: 44px; } .slider .rail { inset: 19px 0; } .slider .thumb { top: 12px; } .queue .icon { width: 38px; min-height: 40px; } .seat > .icon { width: 40px; min-height: 40px; } }
+@keyframes say { 0%, 82% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
 @media (max-width: 820px) {
-  .home { background: linear-gradient(#120c08b8, #120c08f2 45%); width: 100%; justify-content: flex-end; }
-  .lobby { width: 100%; background: #17110de6; padding-top: 52px; }
-  .lobby-body { padding: 12px 16px; justify-content: flex-start; } .lobby footer { padding: 10px 16px 14px; }
+  .home { background: linear-gradient(#120c08b8, #120c08f2 45%); width: 100%; justify-content: flex-end; padding-bottom: calc(28px + var(--safe-b)); }
+  .lobby { width: 100%; background: #17110de6; padding-top: calc(var(--t) + 48px); }
+  .lobby-body { padding: 8px 16px 12px; justify-content: flex-start; } .lobby footer { padding: 10px 16px calc(14px + var(--safe-b)); }
   .opt { grid-template-columns: 1fr; gap: 3px; }
-  .lobby ~ .dock, .lobby ~ .bubbles { left: 8px; }
-  .lobby ~ .dock:not(.big) { display: none; }
-  .top { top: 8px; right: 8px; left: 8px; justify-content: flex-end; gap: 4px; }
-  .top button { min-height: 40px; padding: 0 9px; }
-  .score { top: 54px; left: 8px; right: 8px; width: auto; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
-  .plate { padding: 6px 8px; gap: 7px; min-height: 48px; } .plate .avatar { width: 30px !important; height: 30px !important; } .more-mark { display: none; }
-  .who strong { font-size: 15px; } .plate em { display: none; } .plate .ball { width: 14px; height: 14px; margin-right: -1px; } .balls { gap: 1px; }
-  .mid { padding: 0 8px; } .points { font-size: 24px; }
-  .status { top: 122px; left: 8px; } .status p { font-size: 14px; padding: 5px 10px; }
-  .toasts { top: 172px; }
-  .power { right: 8px; bottom: 8px; width: 58px; } .power .track { height: min(260px, 34dvh); }
-  .spin { right: 74px; bottom: 8px; } button.spin-mini { width: 84px; min-height: 98px; }
-  .spin-panel { right: -66px; width: min(280px, calc(100vw - 16px)); }
-  .fine { left: 8px; right: 166px; width: auto; translate: none; bottom: 8px; }
-  .help { bottom: 166px; left: 8px; translate: none; white-space: normal; max-width: calc(100% - 90px); }
-  .cams { top: auto; bottom: 126px; right: 74px; }
-  .dock { bottom: 56px; left: 8px; max-width: calc(100% - 174px); }
-  .dock .video { width: 82px; height: 46px; } .dock:not(.big) .icon { display: none; }
-  .calls { top: auto; bottom: 122px; right: auto; left: 8px; align-items: flex-start; }
-  .drawer { inset: auto 0 0; width: auto; height: min(66dvh, 560px); border-radius: 12px 12px 0 0; z-index: 5; }
-  .with-drawer :is(.cams, .power, .spin, .calls) { right: 8px; }
-  .bubbles { bottom: 210px; left: 8px; }
-  .dock.big { bottom: calc(min(66dvh, 560px) + 8px); max-width: calc(100% - 16px); } .dock.big .video { width: 128px; height: 72px; } .dock.big { flex-wrap: nowrap; width: auto; }
-  .dock.big .icon { display: inline-flex; }
+  .drawer { inset: auto 0 0; width: auto; height: min(66dvh, 560px); border-radius: 14px 14px 0 0; z-index: 5; padding-bottom: var(--safe-b); }
+  .dock.big { top: auto; bottom: calc(min(66dvh, 560px) + 8px); max-width: calc(100% - 16px); padding: 6px; } .dock.big .video { width: 128px; height: 72px; } .dock.big { flex-wrap: nowrap; width: auto; }
   .howlist { grid-template-columns: 1fr; }
 }
-@media (max-height: 520px) {
-  .lobby { width: 100%; padding-top: 0; } .lobby-body { justify-content: flex-start; padding: 60px 330px 12px 16px; } .lobby footer { position: absolute; right: 8px; bottom: 8px; width: 306px; border: 0; padding: 0; }
-  .lobby ~ .dock:not(.big) { display: none; }
-  .score { top: 8px; left: 8px; right: auto; width: min(400px, calc(100% - 368px)); }
-  .plate { padding: 4px 8px; min-height: 44px; } .plate .avatar { width: 28px !important; height: 28px !important; } .more-mark { display: none; }
-  .plate .ball { width: 14px; height: 14px; } .balls { gap: 1px; } .who strong { font-size: 15px; } .plate em { display: none; }
-  .top { top: 8px; left: auto; } .top .invite { display: none; }
-  .status { top: 66px; left: 8px; max-width: 300px; } .toasts { top: 56px; }
-  .cams { top: 56px; bottom: auto; right: 78px; flex-direction: row; }
-  .power { right: 8px; bottom: 6px; } .power .track { height: 52vh; }
-  .spin { right: 78px; bottom: 6px; } .spin-panel { bottom: 0; right: calc(100% + 8px); grid-template-columns: 130px 1fr; width: 330px; } .spin-panel header, .spin-panel > p { grid-column: 1 / -1; } .spin-panel > p { display: none; } .face.big { width: 130px; height: 130px; } .tilt { grid-template-columns: 1fr; border: 0; padding: 0; }
-  .calls { top: auto; bottom: 54px; right: 186px; left: auto; align-items: flex-end; }
-  .fine { left: 50%; right: auto; translate: -50% 0; width: 190px; bottom: 8px; }
-  .dock { bottom: 8px; left: 8px; right: auto; max-width: 210px; } .dock .video { width: 76px; height: 43px; }
-  .drawer { top: 54px; bottom: 8px; height: auto; left: auto; width: 320px; right: 8px; border-radius: 9px; }
-  .help { display: none; } .card { bottom: 40px; padding: 14px; gap: 8px; } .card.end { max-height: calc(100dvh - 16px); overflow-y: auto; }
-  .home { justify-content: flex-start; }
+@media (max-height: 520px) and (orientation: landscape) {
+  .invite-box { grid-template-columns: min(208px, 48dvh) 1fr; } .invite-side { gap: 7px; } .invite-here { padding-top: 9px; } dialog { max-height: calc(100dvh - 12px); }
+  .lobby { width: 100%; padding: 0 0 0 var(--safe-l); } .lobby-body { justify-content: flex-start; padding: 14px 340px 12px 16px; } .lobby footer { position: absolute; right: var(--rt); bottom: var(--b); width: 306px; border: 0; padding: 0; }
+  .score { right: auto; width: min(400px, 50%); }
+  .cams { right: auto; left: var(--l); bottom: calc(var(--b) + 84px); }
+  .status { left: var(--l); translate: none; top: calc(var(--t) + 54px); justify-items: start; text-align: left; max-width: 46%; }
+  .power { bottom: var(--b); } .power .track { height: calc(100dvh - 104px - var(--t) - var(--b)); max-height: 280px; }
+  .fine { left: 50%; right: auto; translate: -50% 0; width: min(300px, 40vw); }
+  .calls { left: 50%; right: auto; translate: -50% 0; bottom: calc(var(--b) + 62px); width: max-content; max-width: 56%; }
+  .help { left: calc(50% + 24px); right: calc(var(--rt) + 56px); top: calc(var(--t) + 6px); bottom: auto; translate: none; width: fit-content; }
+  .spin-panel { right: auto; width: 350px; bottom: var(--b); left: calc(var(--l) + 72px); }
+  .dock { top: calc(var(--t) + 58px); left: var(--l); }
+  .drawer { inset: calc(var(--t) + 50px) var(--rt) var(--b) auto; width: 320px; height: auto; border-radius: 10px; padding: 0; }
+  .dock.big { top: auto; bottom: var(--b); left: var(--l); width: 292px; max-width: calc(100% - 350px); flex-wrap: nowrap; } .dock.big .video { width: 106px; height: 60px; }
+  .card { bottom: 50%; translate: -50% 50%; max-height: calc(100dvh - 16px); overflow-y: auto; padding: 14px 18px; gap: 8px; }
+  .home { justify-content: flex-start; padding-left: calc(28px + var(--safe-l)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

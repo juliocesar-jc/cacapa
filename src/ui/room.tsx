@@ -16,6 +16,7 @@ import { ProfileForm } from './home';
 import { Controls, Decision, Ending, muted, Paused, Scoreboard, StalemateAsk, Status, useInset } from './hud';
 import { InviteDialog } from './invite';
 import { Lobby } from './lobby';
+import { compact, full, leaveFull, Menu, turnScreen, type Item } from './menu';
 import { RadioDock, RadioPanel, Speaker } from './radio';
 import { BOTS, MODES, RULES } from './text';
 
@@ -60,7 +61,8 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
   // Tela pequena: uma decisão ou queda não pode ficar atrás do painel.
   const game = c.view.value?.game;
   const urgent = !!st && st.phase === 'playing' && ((game?.pending && game.pending.who === c.mySide) || st.match?.pausedAt != null || (st.match?.stalemate.some(Boolean) && sideOf(st, s.id) !== null));
-  useEffect(() => { if (urgent && innerWidth <= 820) tab.value = null; }, [!!urgent]);
+  const over = !!st && (st.phase === 'result' || st.phase === 'frameEnd');
+  useEffect(() => { if ((urgent || over) && compact.value) tab.value = null; }, [!!urgent, over]);
 
   const open = (t: Tab) => { tab.value = tab.value === t ? null : t; };
   const inMatch = !!st && sideOf(st, s.id) !== null && (st.phase === 'playing' || st.phase === 'frameEnd');
@@ -69,27 +71,33 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
   const rivalBot = !!autoLevel(rival);
   const alone = st && s.online.value && s.relays.value === 0 && Object.values(s.links.value).every((l) => !l.direct);
 
+  const online = st?.members.filter((m) => m.online && !m.bot).length ?? 0;
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const items: Item[] = [
+    ...(st ? [
+      ...(playing || compact.value ? [{ id: 'convite', icon: 'qr', name: 'Convidar', hint: 'QR code e link desta mesa', label: true, act: () => { modal.value = 'convite'; } }] : []),
+      { id: 'mesa', icon: 'people', name: 'Mesa e fila', hint: 'Quem está na mesa e na fila', count: online, on: tab.value === 'mesa', act: () => open('mesa') },
+      { id: 'chat', icon: 'chat', name: 'Conversa', count: unread, fresh: true, on: tab.value === 'chat', act: () => open('chat') },
+      { id: 'radio', icon: 'radio', name: 'Rádio', on: tab.value === 'radio', act: () => open('radio') },
+      { id: 'regras', icon: 'book', name: 'Regras', hint: 'Regras deste jogo', act: () => { modal.value = 'regras'; } },
+    ] satisfies Item[] : []),
+    { id: 'ajuda', icon: 'help', name: 'Como jogar', hint: 'Comandos e como jogar', key: '?', act: () => { modal.value = 'ajuda'; } },
+    ...(playing ? [{ id: 'livre', icon: 'orbit', name: 'Câmera livre', only: 'small' as const, on: c.cam.value === 'livre', act: () => c.setCam(c.cam.value === 'livre' ? 'topo' : 'livre') }] : []),
+    ...(touch ? [{ id: 'girar', icon: 'turn', name: 'Girar a tela', only: 'small' as const, act: () => void turnScreen() }] : []),
+    ...(full.value ? [{ id: 'cheia', icon: 'shrink', name: 'Sair da tela cheia', only: 'small' as const, act: leaveFull }] : []),
+    { id: 'ajustes', icon: 'gear', name: 'Ajustes', act: () => { modal.value = 'ajustes'; } },
+    { id: 'sair', icon: 'exit', name: 'Sair da mesa', act: () => { if (inMatch) modal.value = 'sair'; else exit(); } },
+  ];
+  const busy = c.pulling.value || c.charging.value ? ' pulling' : c.aiming.value ? ' aiming' : c.view.value?.animating ? ' rolling' : '';
+
   return (
-    <div class={`room${tab.value ? ' with-drawer' : ''}`}>
+    <div class={`room${tab.value ? ' with-drawer' : ''}${busy}`}>
       {st && playing && <><Scoreboard s={s} c={c} /><Status s={s} c={c} /><Controls s={s} c={c} /><Decision s={s} c={c} /><StalemateAsk s={s} c={c} /><Paused s={s} c={c} /><Ending s={s} c={c} /></>}
       {st && !playing && <Lobby s={s} onRules={() => { modal.value = 'regras'; }} onInvite={() => { modal.value = 'convite'; }} />}
       {!st && <Waiting s={s} />}
       {alone && <p class="netbar" role="status">Sem conexão. Tentando voltar para a sala.</p>}
 
-      <nav class="top" aria-label="Menu">
-        {st && playing && <button class="invite" onClick={() => { modal.value = 'convite'; }} aria-label="Convidar" {...tip('QR code e link desta mesa')}><Icon n="qr" /><span>Convidar</span></button>}
-        {st && (
-          <>
-            <button aria-label="Mesa e fila" aria-pressed={tab.value === 'mesa'} onClick={() => open('mesa')} {...tip('Quem está na mesa e na fila')}><Icon n="people" /><span class="count">{st.members.filter((m) => m.online && !m.bot).length}</span></button>
-            <button aria-label="Conversa" aria-pressed={tab.value === 'chat'} onClick={() => open('chat')} {...tip('Conversa')}><Icon n="chat" />{unread > 0 && <span class="count new">{unread}</span>}</button>
-            <button aria-label="Rádio" aria-pressed={tab.value === 'radio'} onClick={() => open('radio')} {...tip('Rádio')}><Icon n="radio" /></button>
-            <button aria-label="Regras" onClick={() => { modal.value = 'regras'; }} {...tip('Regras deste jogo')}><Icon n="book" /></button>
-          </>
-        )}
-        <button aria-label="Como jogar" onClick={() => { modal.value = 'ajuda'; }} {...tip('Comandos e como jogar', '?')}><Icon n="help" /></button>
-        <button aria-label="Ajustes" onClick={() => { modal.value = 'ajustes'; }} {...tip('Ajustes')}><Icon n="gear" /></button>
-        <button aria-label="Sair da mesa" onClick={() => { if (inMatch) modal.value = 'sair'; else exit(); }} {...tip('Sair da mesa')}><Icon n="exit" /></button>
-      </nav>
+      <Menu items={items} />
 
       <RadioDock s={s} yt={yt} onOpen={() => open('radio')} open={tab.value === 'radio'} />
       {tab.value !== 'chat' && <Bubbles s={s} />}
