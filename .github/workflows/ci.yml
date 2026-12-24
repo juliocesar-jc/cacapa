@@ -38,4 +38,4 @@ jobs:
         run: |
           npx vite preview --port 4517 --strictPort &
           npx --yes wait-on@8 http://localhost:4517
-          npm run e2e -- interface toque vibra sair ataque replay desafio voz pwa
+          npm run e2e -- interface toque vibra sair ataque replay desafio voz pwa musica

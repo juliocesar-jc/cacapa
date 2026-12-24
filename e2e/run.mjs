@@ -274,6 +274,40 @@ const tests = {
     ok(!(await peek(h)).names[x.me], 'invasor removido');
     return [A, B];
   },
+  /** Fim de partida: cada um ouve a sua música, uma vez, e só com as bolas paradas. */
+  async musica(b) {
+    const [A, B] = await duo(b);
+    // Cada frase tem uma duração própria: dá para saber qual tocou sem ouvir.
+    const NAMES = { 3.2: 'vitória', 4.8: 'título', 2.6: 'derrota', 2: 'partida' };
+    const spy = (p) => p.evaluate(() => { window.tocou = []; const f = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (...a) { window.tocou.push([Math.round(this.buffer.duration * 10) / 10, !!window.cacapa.ctrl.value?.view.value?.animating]); return f.apply(this, a); }; });
+    const heard = async (p) => (await p.evaluate(() => window.tocou)).filter(([d]) => NAMES[d]).map(([d, moving]) => NAMES[d] + (moving ? ' cedo demais' : ''));
+    for (const p of [A, B]) { await p.click('canvas', { position: { x: 5, y: 300 } }); await spy(p); }
+    // Só falta a 8, na boca da caçapa do meio, num corte que não leva a branca junto.
+    await A.evaluate(() => {
+      const s = window.cacapa.session.value, st = structuredClone(s.state.value), g = st.match.game, k = st.match.players.indexOf(s.id);
+      Object.assign(g, { phase: 'play', turn: k, inHand: null, pending: null, canPush: false }); g.groups[k] = 'a'; g.groups[1 - k] = 'b';
+      const at = { 0: [0.25, -0.1], 8: [0, 0.35], 12: [0.9, -0.4] };
+      g.balls = Object.entries(at).map(([id, [x, y]]) => ({ id: Number(id), x, y }));
+      g.potted = [1, 2, 3, 4, 5, 6, 7].map((id) => ({ id, by: k })).concat([9, 10, 11, 13, 14, 15].map((id) => ({ id, by: 1 - k })));
+      st.match.deadline = s.now() + 600000; st.match.shotNo++; st.match.lastShot = null; st.rev++; s.set(st);
+    });
+    for (const p of [A, B]) await until(() => p.evaluate(() => { const v = window.cacapa.ctrl.value.view.value; return v?.game.balls.length === 3 && !v.animating; }), 'só a 8 na mesa');
+    await A.waitForTimeout(300);
+    const no = await A.evaluate(() => { const c = window.cacapa.ctrl.value, ps = c.stage.g.pockets; c.pocket.value = ps.findIndex((q) => Math.abs(q.mx) < 0.05 && q.my > 0); c.setDir(-0.25, 0.45 - c.stage.g.spec.R * 2); c.setPower(0.3); return c.myTurn ? c.shoot() : 'não é a vez'; });
+    ok(!no, 'taca na 8' + (no ? ': ' + no : ''));
+    for (const p of [A, B]) await until(async () => (await peek(p)).phase === 'result' && (await p.$('.card.end')), 'placar', 20000);
+    await A.waitForTimeout(1200);
+    const [a, z] = [await heard(A), await heard(B)];
+    ok(a.join() === 'vitória', 'quem venceu ouviu: ' + (a.join() || 'nada'));
+    ok(z.join() === 'derrota', 'quem perdeu ouviu: ' + (z.join() || 'nada'));
+    await B.click('text=Revanche'); await A.click('text=Revanche');
+    for (const p of [A, B]) { await until(async () => (await peek(p)).phase === 'playing', 'revanche', 20000); await p.evaluate(() => { window.tocou = []; }); }
+    await A.evaluate(() => window.cacapa.session.value.dispatch({ t: 'concede' }));
+    for (const p of [A, B]) await until(async () => (await peek(p)).phase === 'result', 'desistência');
+    await A.waitForTimeout(1200);
+    ok((await heard(A)).join() === 'derrota' && (await heard(B)).join() === 'vitória', 'desistir também tem música, trocada de lado');
+    return [A, B];
+  },
   /** Os pedidos de interface, conferidos na tela. */
   async interface(b) {
     const p = await player(b, 'Marina', { size: { width: 1360, height: 800 } });
@@ -289,6 +323,8 @@ const tests = {
     ok(read === (await p.evaluate(() => location.href)), 'QR code na tela leva à mesa: ' + read);
     await p.keyboard.press('Escape');
     ok((await p.locator('.opts .ask').count()) >= 4, 'cada regra tem botão de explicação');
+    ok(await p.evaluate(() => [...document.querySelectorAll('.guides img')].filter((i) => i.complete && i.naturalWidth === 480 && i.alt).length) === 3, 'cada linha de mira tem foto e texto');
+    ok(await p.evaluate(() => { const q = [...document.querySelectorAll('[aria-label="Formato"] button')].map((e) => e.getBoundingClientRect()); return q.every((r, i) => !i || r.left - q[i - 1].right >= 4); }), 'respiro entre as opções de formato');
     await p.click('[aria-label="Explicar: Linhas de mira"]');
     await p.waitForSelector('.more:has-text("Parcial")');
     await p.click('.opts >> text=Desligada');
