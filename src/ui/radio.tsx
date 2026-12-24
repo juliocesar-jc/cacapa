@@ -31,8 +31,15 @@ export function RadioDock({ s, yt, onOpen, open }: { s: Session; yt: { current: 
     else if (fresh.length > 1) toast(`${fresh[0].by} colocou ${fresh.length} músicas`);
   }, [key, !!r]);
   const paused = r?.pausedAt !== null;
+  // Com o vídeo aberto, a caixa cresce: o que mora em cima dela sobe junto.
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const o = new ResizeObserver(() => document.documentElement.style.setProperty('--dock-h', `${box.current?.offsetHeight ?? 0}px`));
+    o.observe(box.current!);
+    return () => { o.disconnect(); document.documentElement.style.removeProperty('--dock-h'); };
+  }, []);
   return (
-    <section class={`dock${cur && on ? '' : ' idle'}${open ? ' big' : ''}`} aria-label="Rádio">
+    <section ref={box} class={`dock${cur && on ? '' : ' idle'}${open ? ' big' : ''}`} aria-label="Rádio">
       <div class="video" ref={yt} hidden={!cur || !on || realSpeaker.value !== 'off'} />
       <button class="title" aria-expanded={open} onClick={onOpen} {...(open ? {} : tip(cur ? 'Abrir a rádio' : 'Cole um link do YouTube e todo mundo ouve junto'))}>
         {!on ? <><Icon n="radio" /><span>Rádio desligada para você</span></> : cur ? <span class="two" key={cur.id}><strong>{cur.title || 'Carregando vídeo'}</strong><small>{st === 'offline' ? 'O YouTube não respondeu, tentando de novo' : paused ? 'Pausada' : `Pedido de ${cur.by}`}</small></span> : <><Icon n="radio" /><span>Colocar música</span></>}

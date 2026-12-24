@@ -60,6 +60,8 @@ export function DrillScreen({ c, start, onExit }: { c: Controller; start: DrillS
   const listing = useSignal(true), modal = useSignal<'ajuda' | 'ajustes' | null>(null);
   const v = c.view.value, moving = !!v?.animating, won = s.won.value, film = !!c.film.value;
   useInset(c, false, !listing.value, listing.value);
+  // Escolhendo na lista, a mesa aparece inteira, de cima.
+  useEffect(() => { if (listing.value && v) c.setCam('topo', false); }, [listing.value, v?.match]);
   // A solução é uma sequência de tacadas: cada replay termina e chama o próximo.
   const show = useRef<{ g: ReturnType<typeof openTable>; k: number } | null>(null);
   const next = () => {
