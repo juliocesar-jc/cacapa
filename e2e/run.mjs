@@ -74,6 +74,8 @@ const tests = {
     const before = await peek(B);
     await B.reload();
     await B.waitForSelector('.score');
+    // A partida retoma na batida seguinte do anfitrião.
+    await until(async () => { const v = await peek(A); return v.online.length === 2 && v.paused === null; }, 'partida retomada');
     const [a, back] = await synced([A, B], 'depois de recarregar');
     ok(back.me === before.me && back.balls === before.balls && a.paused === null, 'recarregar volta ao mesmo lugar, mesma mesa');
     await crash(B);
@@ -328,6 +330,25 @@ const tests = {
     const p = await player(b, 'Marina', { size: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
     await scene(p, 'Parcial');
     await aim(p, 0.24, 0.085);
+    // Efeito: a marca do painel e a sola do taco ficam no mesmo ponto da bola.
+    await p.click('.spin-mini');
+    for (const [a, b] of [[0.45, 0], [-0.3, 0.3], [0, -0.45]]) {
+      await p.evaluate(([a, b]) => window.cacapa.ctrl.value.setTip(a, b), [a, b]);
+      await p.waitForTimeout(400);
+      const v = await p.evaluate(() => {
+        const f = document.querySelector('.face.big').getBoundingClientRect(), m = document.querySelector('.face.big .chalk').getBoundingClientRect();
+        const c = window.cacapa.ctrl.value, st = c.stage, q = st.cue.group.position, R = st.g.spec.R, el = c.elevation;
+        // Sola em relação ao centro da branca, medida à direita e para cima do taco.
+        const x = q.x - c.cue.x, y = -q.z - c.cue.y, z = q.y - R;
+        return { panel: [((m.x + m.width / 2 - f.x) / f.width - 0.5) * 2, -((m.y + m.height / 2 - f.y) / f.height - 0.5) * 2], cue: [(x * c.dy - y * c.dx) / R, ((x * c.dx + y * c.dy) * Math.sin(el) + z * Math.cos(el)) / R] };
+      });
+      const far = Math.max(...v.panel.map((q, i) => Math.abs(q - v.cue[i])));
+      if (far > 0.02) throw new Error('falhou: painel e taco discordam ' + JSON.stringify(v));
+    }
+    ok(true, 'taco encosta onde o painel mostra');
+    await p.evaluate(() => window.cacapa.ctrl.value.setTip(0, 0));
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(600);
     const cdp = await p.context().newCDPSession(p);
     const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
     const drag = async (x, y, dx, dy, n, ms, end = true) => { await touch('touchStart', [[x, y]]); for (let i = 1; i <= n; i++) { await touch('touchMove', [[x + (dx * i) / n, y + (dy * i) / n]]); await p.waitForTimeout(ms / n); } if (end) await touch('touchEnd', []); };

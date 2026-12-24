@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BotTalk, replier, topicOf } from '../src/ai/talk';
+import { VOICES } from '../src/ai/voices';
 import { rng } from '../src/rules/common';
 import { newRoom, reduce, type BotLevel, type RoomState } from '../src/room/state';
 
@@ -28,12 +29,34 @@ describe('bot na conversa', () => {
       .toEqual(['oi', 'dica', 'placar', 'pula', 'quemebot', 'risada', 'elogio', 'demora', 'nada']);
   });
   it('responde uma vez a cada mensagem, sem repetir a fala, em todos os níveis', () => {
-    for (const l of ['iniciante', 'boteco', 'clube', 'profissional'] as BotLevel[]) {
+    for (const l of Object.keys(VOICES) as BotLevel[]) {
       const t = table(l), said: string[] = [];
       for (const q of ['oi', 'tudo bem?', 'vou te ganhar', 'aham', 'sei', 'xablau']) { const r = t.ask(q); expect(r).toHaveLength(1); said.push(r[0]); }
       expect(new Set(said).size).toBe(said.length);
       expect(said.join()).not.toMatch(/[{}]|undefined/);
     }
+  });
+  it('cada bot tem jeito próprio: nenhuma fala é de dois, e nenhum assunto fica pobre', () => {
+    const owner = new Map<string, string>(), known = /\{(vc|eu|dica|obj|placar|musica|quem|seq|truque)\}/g;
+    for (const [who, v] of Object.entries(VOICES)) for (const [topic, lines] of Object.entries(v)) {
+      expect(lines.length, `${who}/${topic}`).toBeGreaterThanOrEqual(topic === 'nada' ? 5 : 2);
+      for (const l of lines) {
+        expect(owner.get(l) ?? who, l).toBe(who);
+        owner.set(l, who);
+        expect(l.replace(known, ''), l).not.toMatch(/[{}]/);
+      }
+    }
+  });
+  it('o Baianinho é só homenagem à sinuca: nada de bebida, política, carro ou aposta', () => {
+    const all = Object.values(VOICES.baianinho).flat().join(' ').toLowerCase();
+    expect(all).not.toMatch(/cerveja|cacha|bebe|bebid|polític|deputad|voto|carro|dirig|poste|dinheiro|reais|pix/);
+    expect(VOICES.baianinho.quemebot.every((l) => /bot|rob/i.test(l) && /homenagem|bot, viu/i.test(l))).toBe(true);
+  });
+  it('chamar pelo nome não muda o assunto', () => {
+    const t = table('baianinho'), has = (k: 'elogio' | 'idolo' | 'vezNada', r: string) => VOICES.baianinho[k].some((l) => l.slice(0, 12).toLowerCase().replace(/\{.*/, '') === r.slice(0, 12).toLowerCase().replace(/ana.*/i, '') || r.startsWith(l.slice(0, 8)));
+    expect(has('elogio', t.ask('Baianinho, que tacada linda!')[0])).toBe(true);
+    expect(has('vezNada', t.ask('baianinho me dá uma dica')[0])).toBe(true);
+    expect(has('idolo', t.ask('você já viu o Rui Chapéu?')[0])).toBe(true);
   });
   it('dá dica real e placar durante a partida', () => {
     const t = table();
