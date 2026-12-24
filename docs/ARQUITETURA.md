@@ -29,6 +29,8 @@ flowchart LR
 | `src/room` | estado replicado, sucessão de anfitrião, validação do que chega, perfil |
 | `src/net` | encontro por MQTT, canal WebRTC, chaves e assinaturas |
 | `src/ai` | escolha da tacada, ritmo do bot e conversa |
+| `src/drill` | mesas de desafio, estrelas e a mesa do dia |
+| `src/audio` | sons sintetizados das batidas |
 | `src/game` | liga o estado à cena: mira, câmera, animação da tacada |
 | `src/render` | mesa, bolas, sala, linhas de mira, bolas que caem no chão |
 | `src/radio` | YouTube sincronizado e caixa de som |
@@ -45,6 +47,20 @@ Está em `src/physics`. A simulação não anda em passos fixos: calcula o insta
 - taco elevado: curva, massé e salto.
 
 Usa só soma, subtração, multiplicação, divisão e raiz quadrada, que dão o mesmo resultado em qualquer navegador. Por isso a rede transmite a tacada, e não a posição das bolas.
+
+### Bola que voa
+
+A bola só sai da mesa quando sobe mais que a tabela: força alta com taco inclinado, ou batida de cima para baixo em outra bola. Uma tacada reta a 100% fica na mesa. O que acontece depois está em [REGRAS.md](REGRAS.md).
+
+### Sons
+
+Não há gravações. `src/audio/synth.ts` monta cada batida a partir do que a física calculou: a força do choque muda volume e brilho, e cada material (bola, tabela, couro, madeira, ardósia) tem as próprias ressonâncias.
+
+## Replay e desafios
+
+O replay guarda as posições e a tacada, não um vídeo. O link (`#/r/…`, até uns 700 caracteres) leva isso codificado, e quem abre refaz a conta. O link carrega também uma soma de conferência: se a física mudar numa versão futura, a tela avisa que o lance pode sair diferente.
+
+As mesas de desafio usam as regras do bola 8. Foram geradas e resolvidas pelo próprio simulador, e um teste refaz todas as soluções a cada mudança.
 
 ## Mira
 
@@ -86,6 +102,17 @@ Um dos navegadores é o anfitrião: confere as jogadas e distribui o estado. Tod
 
 Como não há servidor, um anfitrião que altere o próprio código pode trapacear. É um jogo entre amigos.
 
+### Duplas e campeonato
+
+- **Duplas:** o estado continua com dois lados. `match.players` diz quem está com o taco em cada um, e `match.teams` guarda a dupla. Quando a entrada acaba, o lado passa para o parceiro. Se um cai, o outro joga por ele; a partida só pausa se o lado ficar vazio.
+- **Campeonato:** `src/room/cup.ts` guarda a chave no estado da sala, então ela sobrevive à troca de anfitrião. As partidas são uma por vez na mesma mesa; bot contra bot é decidido por sorteio com peso pelo nível.
+
+### Voz e reações
+
+A voz (`src/net/voice.ts`) abre uma segunda conexão WebRTC por par, só de áudio, separada da do jogo. Só conecta quem entrou na voz, e a negociação vai pelas mensagens assinadas da sala. A rádio abaixa enquanto alguém fala. Não há caminho reserva: áudio não cabe nos servidores de encontro.
+
+As reações não entram no estado da sala: são mensagens soltas, com intervalo mínimo por pessoa, que somem sozinhas.
+
 ### Como o bot joga e fala
 
 | Arquivo | O que faz |
@@ -110,3 +137,6 @@ O navegador não deixa uma página mexer no áudio de um vídeo do YouTube incor
 
 Vídeos cujo dono proíbe tocar fora do YouTube são pulados.
 
+## Aplicativo e uso sem internet
+
+`src/sw.js` vira `sw.js` no build, com a lista de arquivos daquela versão. A página vem sempre da rede quando há rede, para ninguém ficar numa versão velha; os arquivos com hash vêm do aparelho. A versão anterior fica guardada para uma aba que ainda esteja aberta nela. Os ícones saem de `e2e/icones.mjs`.

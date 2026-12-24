@@ -41,3 +41,9 @@ Se uma bola numerada sai, isso também conta como "chegar à tabela" depois do c
 | Saída | alternada ou de quem venceu |
 
 As duas usam o mesmo desenho, inspirado na mira da sinuca do GTA 6 e medido em quadros de vídeos do jogo, como [este tutorial](https://youtu.be/aanpxMZrvHs). O desenho e o código são próprios. Uma diferença: aqui, mirar numa bola que dá falta avermelha o anel e o contorno dela.
+
+## Formatos
+
+- **Duplas:** vale o jogo escolhido, com dois de cada lado. Quem mata continua; quando a entrada acaba, na próxima vez daquele lado joga o parceiro. Grupo, pontos e faltas são da dupla. Desistir vale para os dois.
+- **Campeonato:** mata-mata de 4 ou 8, sorteado ao começar. Quem está na mesa entra primeiro, depois a fila; bots ocupam o resto. Quem sai ou não volta perde a vaga para o adversário.
+- **Desafios:** mate as lisas e depois a 8. Errar só gasta tacada. Falta, ou a 8 antes da hora, devolve as bolas e conta a tacada. Três estrelas pedem o número de tacadas da mesa; ver a solução limita a uma.
