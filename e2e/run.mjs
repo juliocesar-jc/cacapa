@@ -152,7 +152,7 @@ const tests = {
   },
   async sair(b) {
     const [A, B] = await duo(b);
-    await A.click('[title="Sair da mesa"]');
+    await A.click('.top [aria-label="Sair da mesa"]');
     await A.click('text=Desistir e sair');
     const v = await until(async () => { const x = await peek(B); return x.phase === 'result' && x.host && x; }, 'quem fica vence e assume', 15000);
     ok(v.result.winner === v.me, 'anfitrião sai: o outro vence e vira anfitrião');
@@ -178,11 +178,11 @@ const tests = {
   async radio(b) {
     const [A, B] = await duo(b);
     const yt = (p) => p.evaluate(() => { const y = window.cacapa.radio; return { status: y.status.value, pos: y.pos() }; });
-    await A.click('[title="Rádio"]');
+    await A.click('.top [aria-label="Rádio"]');
     for (const v of ['https://youtu.be/M7lc1UVf-VE', 'https://www.youtube.com/watch?v=jNQXAC9IVRw&t=3']) {
-      await A.fill('[aria-label="Link do YouTube ou busca"]', v);
-      await A.click('text=Pôr na fila');
-      await A.waitForTimeout(1200);
+      await A.fill('.add input', v);
+      await A.click('.found .primary');
+      await A.waitForSelector('.found', { state: 'detached' });
     }
     const r = await until(async () => { const x = (await peek(B)).radio; return x.current && x.queue.length === 1 && x; }, 'fila chega ao amigo');
     ok(r.current.vid === 'M7lc1UVf-VE' && r.queue[0].vid === 'jNQXAC9IVRw', 'fila igual para os dois: ' + r.current.title);
@@ -203,10 +203,11 @@ const tests = {
     const [A] = await table(b, 'Marina');
     const [, pop] = await Promise.all([
       (async () => {
-        await A.click('[title="Rádio"]');
-        await A.fill('[aria-label="Link do YouTube ou busca"]', 'https://youtu.be/M7lc1UVf-VE');
-        await A.click('text=Pôr na fila');
+        await A.click('.top [aria-label="Rádio"]');
+        await A.fill('.add input', 'https://youtu.be/M7lc1UVf-VE');
+        await A.click('.found .primary');
         await A.waitForTimeout(1000);
+        await A.click('text=Som avançado');
         await A.click('text=Usar caixa de som real');
       })(),
       A.waitForEvent('popup', { timeout: 20000 }),
@@ -224,14 +225,98 @@ const tests = {
     ok(true, 'desliga e volta ao modo normal');
     return [A];
   },
+  /** Alguém com o link e o código do jogo alterado tenta mandar na mesa. */
+  async ataque(b) {
+    const [A, B, hash] = await duo(b);
+    await play([A, B], 0.5);
+    await synced([A, B], 'antes');
+    const X = await player(b, 'Invasor', { hash, ctx: A.context() });
+    await until(async () => (await peek(X))?.phase === 'playing' && (await peek(X)).online.length === 3, 'invasor assiste');
+    const a0 = await peek(A);
+    await X.evaluate(async () => {
+      const s = window.cacapa.session.value, m = s.mesh, st = s.state.value, now = Date.now();
+      const win = structuredClone(st);
+      win.host = s.id; win.epoch++; win.rev++; win.match.wins = [9, 9]; win.chat.push({ id: 'x', by: s.id, nick: 'x', hue: 1, text: 'INVADIDO', at: now });
+      // 1. Toma o lugar do anfitrião. 2. Finge que o estado é do anfitrião.
+      m.send({ k: 'state', s: win, now }); m.send({ k: 'state', s: { ...win, host: st.host }, now });
+      // 3. Lixo. 4. Joga e desiste pelos outros. 5. Expulsa.
+      for (const bad of [null, [], {}, { ...win, members: null }, { ...win, match: { game: {} } }, { ...win, epoch: 1e300 }]) m.send({ k: 'state', s: bad, now });
+      const me = m.user, f = m.me;
+      for (const id of st.match.players) {
+        m.user = id; m.me = id + '.falso';
+        m.send({ k: 'int', iid: 'z' + id, i: { t: 'concede' } }, { relay: true });
+        m.send({ k: 'bye', leave: true }, { relay: true });
+      }
+      m.user = me; m.me = f;
+      for (const i of [{ t: 'concede' }, { t: 'kick', id: st.match.players[0] }, { t: 'config', patch: { mode: 'bola9' } }, { t: 'sub', level: 'toString' }, { t: 'radio', op: { o: 'add', vid: '"><img src=x>', title: 1 } }, 5, null]) m.send({ k: 'int', iid: Math.random().toString(36), i });
+      // 6. Enxurrada.
+      for (let k = 0; k < 400; k++) m.send({ k: 'int', iid: 'c' + k, i: { t: 'chat', text: 'spam ' + k } });
+    });
+    await A.waitForTimeout(4000);
+    const [a, c] = await Promise.all([peek(A), peek(B)]);
+    ok(a.phase === 'playing' && a.balls === a0.balls && a.epoch === a0.epoch && c.epoch === a0.epoch, 'ninguém toma o comando nem encerra a partida dos outros');
+    ok(!a.chat.includes('INVADIDO') && !c.chat.includes('INVADIDO'), 'estado forjado recusado');
+    ok(a.chat.filter((t) => t.startsWith('spam')).length <= 6, 'enxurrada na conversa segurada');
+    await play([A, B], 0.5);
+    await synced([A, B], 'depois');
+    const h = a.host ? A : B, x = await peek(X);
+    await h.evaluate((id) => window.cacapa.session.value.kick(id), x.me);
+    await X.waitForSelector('text=/removeu|removido/', { timeout: 10000 });
+    ok(!(await peek(h)).names[x.me], 'invasor removido');
+    return [A, B];
+  },
+  /** Os pedidos de interface, conferidos na tela. */
+  async interface(b) {
+    const p = await player(b, 'Marina', { size: { width: 1360, height: 800 } });
+    await p.click('text=Jogar contra o bot');
+    const box = async (t) => p.locator(`.lobby footer button:has-text("${t}")`).boundingBox();
+    const [go, inv] = [await box('Começar'), await box('Copiar convite')];
+    ok(go.height === inv.height && go.width === inv.width && go.y < inv.y, 'Começar em cima, convite embaixo, mesma altura');
+    ok((await p.locator('.opts .ask').count()) >= 4, 'cada regra tem botão de explicação');
+    await p.click('[aria-label="Explicar: Linhas de mira"]');
+    await p.waitForSelector('.more:has-text("Parcial")');
+    await p.click('.opts >> text=Desligada');
+    await p.click('text=Começar');
+    await until(async () => (await peek(p)).phase === 'playing', 'começou');
+    ok((await p.locator('[title], input[type=range], input[type=checkbox]').count()) === 0, 'nenhum title nem controle nativo');
+    await p.evaluate(() => { const s = window.cacapa.session.value, st = structuredClone(s.state.value); st.match.game.turn = st.match.game.breaker = st.match.players.indexOf(s.id); st.rev++; s.set(st); });
+    await until(async () => (await peek(p)).myTurn, 'minha vez');
+    await p.hover('.top [aria-label="Rádio"]');
+    await p.waitForSelector('#dica:popover-open');
+    ok(true, 'tooltip aparece');
+    const t = await p.locator('.power .track').boundingBox();
+    await p.mouse.move(t.x + 20, t.y + 20); await p.mouse.down(); await p.mouse.move(300, 300, { steps: 5 }); await p.mouse.move(200, 60, { steps: 5 });
+    ok((await p.evaluate(() => getSelection().toString())) === '', 'puxar a força não seleciona texto');
+    await p.keyboard.press('Escape'); await p.mouse.up();
+    ok((await peek(p)).shotNo === 0, 'Esc cancela a tacada');
+    await p.click('.plate.p1');
+    await p.waitForSelector('.ficha >> text=Encaçapadas');
+    ok((await p.locator('dialog[open]').count()) === 0, 'ficha do adversário abre sem modal');
+    await p.click('.top [aria-label="Mesa e fila"]');
+    await p.click('text=Propor impasse');
+    await p.waitForSelector('dialog[open] >> text=progresso');
+    const id = await p.evaluate(() => JSON.stringify(window.cacapa.session.value.state.value.match.game.seed));
+    await p.click('text=Continuar jogando');
+    ok(id === (await p.evaluate(() => JSON.stringify(window.cacapa.session.value.state.value.match.game.seed))), 'impasse pede confirmação antes');
+    await p.click('.tabs >> text=Conversa');
+    await p.fill('.chat input', 'me dá uma dica?');
+    await p.keyboard.press('Enter');
+    const reply = await until(() => p.evaluate(() => { const c = window.cacapa.session.value.state.value.chat, k = c.findIndex((m) => /dica/.test(m.text)); return c.slice(k + 1).find((m) => m.by.startsWith('bot:'))?.text; }), 'bot responde', 12000);
+    ok(true, 'bot responde: ' + reply);
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('?');
+    await p.waitForSelector('dialog[open] >> text=Como jogar');
+    ok(true, 'ajuda abre com ?');
+    return [p];
+  },
   /** Os quatro jogos rodando sozinhos: nada pode travar nem dar erro. */
   async modos(b) {
     const ps = await Promise.all(['Bola 8', 'Bola 9', 'Par ou ímpar', 'Sinuca brasileira'].map(async (m) => {
       const p = await player(b, 'Marina', { size: { width: 700, height: 500 } });
       await p.click('text=Jogar contra o bot');
-      await p.click('text=Chamar bot');
+      await p.click('text=Trocar nível');
       await p.click('text=Profissional');
-      await p.click('text=' + m);
+      await p.click(`.modes >> text="${m}"`);
       await p.click('text=Começar');
       await p.evaluate(() => { const s = window.cacapa.session.value, st = structuredClone(s.state.value); st.members.find((x) => x.id === s.id).auto = 'clube'; st.rev++; s.set(st); });
       return [p, m];

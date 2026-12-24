@@ -80,12 +80,12 @@ export async function play(ps, power = 0.6) {
   const p = await until(async () => { for (const q of ps) { const v = await peek(q); if (v?.myTurn || (v?.pending && v.seats[v.pending.who] === v.me && !v.anim)) return q; } }, 'alguém na vez', 30000);
   const v = await peek(p);
   if (v.pending) { await p.click('.decide .choices button >> nth=0'); await until(async () => (await peek(p)).shotNo > v.shotNo, 'decisão aceita'); return play(ps, power); }
-  await p.evaluate(() => { const c = window.cacapa.ctrl.value; if (document.querySelector('.tag')) c.choosePocket(0); });
+  await p.evaluate(() => { const c = window.cacapa.ctrl.value; if (document.querySelector('.ask-pocket')) c.choosePocket(0); });
   const b = await p.locator('.power .track').boundingBox();
   const x = b.x + b.width / 2;
   await p.mouse.move(x, b.y + 8);
   await p.mouse.down();
-  await p.mouse.move(x, b.y + 8 + b.height * 0.86 * power, { steps: 6 });
+  await p.mouse.move(x, b.y + 12 + 210 * power, { steps: 6 });
   await p.mouse.up();
   await until(async () => (await peek(p)).shotNo > v.shotNo, 'tacada aceita');
   return p;
