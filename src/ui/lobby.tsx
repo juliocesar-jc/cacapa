@@ -5,6 +5,7 @@ import type { Session } from '../room/session';
 import { member, type BotLevel, type Config } from '../room/state';
 import { Avatar, Icon, Pick } from './bits';
 import { tip } from './controls';
+import { Leave } from './motion';
 import { BOTS, botTag, GUIDES, MODES, OPTIONS } from './text';
 
 const LEVEL_TIPS: Record<BotLevel, string> = {
@@ -58,7 +59,7 @@ function Option({ k, open, children }: { k: keyof typeof OPTIONS; open: { value:
         <button type="button" class="icon ask" aria-label={`Explicar: ${o.name}`} aria-expanded={on} onClick={() => { open.value = on ? '' : k; }} {...(on ? {} : tip('Explicar melhor'))}><Icon n="help" size={17} /></button>
       </div>
       {children}
-      {on && <p class="more">{o.more}</p>}
+      <Leave>{on && <p class="more">{o.more}</p>}</Leave>
     </div>
   );
 }

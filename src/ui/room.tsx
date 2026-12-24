@@ -17,6 +17,7 @@ import { Controls, Decision, Ending, muted, Paused, Scoreboard, StalemateAsk, St
 import { InviteDialog } from './invite';
 import { Lobby } from './lobby';
 import { compact, full, leaveFull, Menu, turnScreen, type Item } from './menu';
+import { Leave, useFlip } from './motion';
 import { RadioDock, RadioPanel, Speaker } from './radio';
 import { botTag, MODES, RULES } from './text';
 
@@ -50,8 +51,8 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
   useEffect(() => {
     const typing = (e: Event) => /^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '');
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && tab.value && !document.querySelector('dialog[open]')) tab.value = null;
-      if (e.key === '?' && !typing(e) && !document.querySelector('dialog[open]')) modal.value = 'ajuda';
+      if (e.key === 'Escape' && tab.value && !document.querySelector('dialog[open]:not(.leaving)')) tab.value = null;
+      if (e.key === '?' && !typing(e) && !document.querySelector('dialog[open]:not(.leaving)')) modal.value = 'ajuda';
     };
     const free = (e: PointerEvent) => { if (e.isPrimary) setTimeout(() => { const a = document.activeElement as HTMLElement | null; if (a?.matches('.room > :not(.drawer, .lobby) :is(button, [role=slider])') && !a.matches(':focus-visible')) a.blur(); }); };
     addEventListener('keydown', key);
@@ -92,7 +93,12 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
 
   return (
     <div class={`room${tab.value ? ' with-drawer' : ''}${busy}`}>
-      {st && playing && <><Scoreboard s={s} c={c} /><Status s={s} c={c} /><Controls s={s} c={c} /><Decision s={s} c={c} /><StalemateAsk s={s} c={c} /><Paused s={s} c={c} /><Ending s={s} c={c} /></>}
+      {st && playing && (
+        <>
+          <Scoreboard s={s} c={c} /><Status s={s} c={c} /><Controls s={s} c={c} />
+          <Decision s={s} c={c} /><StalemateAsk s={s} c={c} /><Paused s={s} c={c} /><Ending s={s} c={c} />
+        </>
+      )}
       {st && !playing && <Lobby s={s} onRules={() => { modal.value = 'regras'; }} onInvite={() => { modal.value = 'convite'; }} />}
       {!st && <Waiting s={s} />}
       {alone && <p class="netbar" role="status">Sem conexão. Tentando voltar para a sala.</p>}
@@ -102,7 +108,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
       <RadioDock s={s} yt={yt} onOpen={() => open('radio')} open={tab.value === 'radio'} />
       {tab.value !== 'chat' && <Bubbles s={s} />}
 
-      {st && tab.value && (
+      <Leave ms={240}>{st && tab.value && (
         <aside class="drawer" aria-label={tab.value}>
           <div class="tabs" role="tablist">
             {(['mesa', 'chat', 'radio'] as Tab[]).map((t) => <button key={t} role="tab" aria-selected={tab.value === t} onClick={() => { tab.value = t; }}>{{ mesa: 'Mesa', chat: 'Conversa', radio: 'Rádio' }[t]}</button>)}
@@ -112,8 +118,9 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
           {tab.value === 'chat' && <Chat s={s} />}
           {tab.value === 'radio' && <RadioPanel s={s} />}
         </aside>
-      )}
+      )}</Leave>
 
+      <Leave>
       {modal.value === 'convite' && st && <InviteDialog s={s} onClose={() => { modal.value = null; }} />}
       {modal.value === 'ajustes' && <SettingsDialog s={s} onClose={() => { modal.value = null; }} />}
       {modal.value === 'regras' && st && (
@@ -152,6 +159,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
           </div>
         </Dialog>
       )}
+      </Leave>
     </div>
   );
 }
@@ -177,12 +185,13 @@ function People({ s, ask }: { s: Session; ask: (m: 'convite' | 'impasse' | 'desi
   const st = s.state.value!;
   const inQueue = st.queue.includes(s.id), seated = st.seats.includes(s.id);
   const m = st.match, side = sideOf(st, s.id);
+  const queued = useFlip<HTMLOListElement>(st.queue.join());
   const row = (id: string, note: string) => {
     const q = member(st, id);
     if (!q) return null;
     const l = s.links.value[id];
     return (
-      <li key={id}>
+      <li key={id} data-key={id}>
         <Avatar photo={s.photos.value[id]} nick={q.nick} hue={q.hue} size={34} off={!q.online} />
         <div><strong>{q.nick}{id === s.id && <em> (você)</em>}</strong><small>{q.online ? note : 'Sem conexão'}{id === st.host ? ', anfitrião' : ''}{l && q.online ? (l.direct ? `, direto${l.rtt ? ` ${Math.round(l.rtt)} ms` : ''}` : ', via encontro') : ''}</small></div>
         {s.isHost && id !== s.id && !q.bot && <button class="link" onClick={() => s.kick(id)}>Remover</button>}
@@ -196,7 +205,7 @@ function People({ s, ask }: { s: Session; ask: (m: 'convite' | 'impasse' | 'desi
       <h3>Na mesa</h3>
       <ul class="people">{st.seats.map((id) => id && row(id, member(st, id)?.bot ? botTag(member(st, id)!.bot!) : 'Jogando'))}</ul>
       <h3>Linha de fora</h3>
-      {st.queue.length ? <ol class="people">{st.queue.map((id, i) => row(id, i === 0 ? 'Próximo a jogar' : `${i + 1}º da fila`))}</ol> : <p class="hint">Fila vazia. Quem entrar joga contra o vencedor.</p>}
+      {st.queue.length ? <ol class="people" ref={queued}>{st.queue.map((id, i) => row(id, i === 0 ? 'Próximo a jogar' : `${i + 1}º da fila`))}</ol> : <p class="hint">Fila vazia. Quem entrar joga contra o vencedor.</p>}
       {!seated && <button class={inQueue ? '' : 'primary'} onClick={() => s.dispatch({ t: 'queue', on: !inQueue })}>{inQueue ? 'Sair da fila' : 'Entrar na fila'}</button>}
       {watchers.length > 0 && <><h3>Assistindo</h3><ul class="people">{watchers.map((q) => row(q.id, 'Assistindo'))}</ul></>}
       {m && side !== null && st.phase === 'playing' && (
@@ -219,6 +228,7 @@ function Chat({ s }: { s: Session }) {
   const st = s.state.value!, quiet = muted.value;
   const chat = st.chat.filter((m) => !quiet.has(m.by));
   const last = st.chat.at(-1);
+  const born = useRef(s.now());
   const typing = last && s.now() - last.at < 4500 ? replier(st, last) : null;
   const hasBot = st.members.some((m) => m.bot);
   useEffect(() => { if (matchMedia('(pointer: fine)').matches) input.current?.focus(); }, []);
@@ -227,7 +237,7 @@ function Chat({ s }: { s: Session }) {
     <div class="pane chat">
       <div class="log" aria-live="polite">
         {chat.length === 0 && <p class="hint">{hasBot ? 'Fale com o bot: ele responde, dá dicas e cai em provocação.' : 'Diga oi para a mesa.'}</p>}
-        {chat.map((m) => m.sys ? <p key={m.id} class="sys">{m.text}</p> : <p key={m.id}><b style={{ color: `hsl(${m.hue} 70% 72%)` }}>{m.nick}</b> {m.text}</p>)}
+        {chat.map((m) => m.sys ? <p key={m.id} class={`sys${m.at > born.current ? ' fresh' : ''}`}>{m.text}</p> : <p key={m.id} class={m.at > born.current ? 'fresh' : ''}><b style={{ color: `hsl(${m.hue} 70% 72%)` }}>{m.nick}</b> {m.text}</p>)}
         {typing && !quiet.has(typing.id) && <p class="sys typing">{typing.nick} está digitando<i /><i /><i /></p>}
         <div ref={end} />
       </div>

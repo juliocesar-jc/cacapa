@@ -7,6 +7,7 @@ import { addRecent, recents, saveSettings, settings } from '../room/profile';
 import type { Session } from '../room/session';
 import type { RadioOp, Track } from '../room/state';
 import { clock, copyText, Icon, toast, useTick } from './bits';
+import { Leave, useFlip, useLeaving } from './motion';
 import { Check, percent, Slider, SliderRow, tip } from './controls';
 
 const thumb = (vid: string, big = false) => `https://i.ytimg.com/vi/${vid}/${big ? 'mqdefault' : 'default'}.jpg`;
@@ -34,7 +35,7 @@ export function RadioDock({ s, yt, onOpen, open }: { s: Session; yt: { current: 
     <section class={`dock${cur && on ? '' : ' idle'}${open ? ' big' : ''}`} aria-label="Rádio">
       <div class="video" ref={yt} hidden={!cur || !on || realSpeaker.value !== 'off'} />
       <button class="title" aria-expanded={open} onClick={onOpen} {...(open ? {} : tip(cur ? 'Abrir a rádio' : 'Cole um link do YouTube e todo mundo ouve junto'))}>
-        {!on ? <><Icon n="radio" /><span>Rádio desligada para você</span></> : cur ? <span class="two"><strong>{cur.title || 'Carregando vídeo'}</strong><small>{st === 'offline' ? 'O YouTube não respondeu, tentando de novo' : paused ? 'Pausada' : `Pedido de ${cur.by}`}</small></span> : <><Icon n="radio" /><span>Colocar música</span></>}
+        {!on ? <><Icon n="radio" /><span>Rádio desligada para você</span></> : cur ? <span class="two" key={cur.id}><strong>{cur.title || 'Carregando vídeo'}</strong><small>{st === 'offline' ? 'O YouTube não respondeu, tentando de novo' : paused ? 'Pausada' : `Pedido de ${cur.by}`}</small></span> : <><Icon n="radio" /><span>Colocar música</span></>}
       </button>
       {cur && on && (st === 'blocked' ? <button class="primary" onClick={radioGesture}><Icon n="sound" /> Ativar som</button> : !locked && (
         <>
@@ -100,7 +101,7 @@ function AddMusic({ s, locked }: { s: Session; locked: boolean }) {
       </form>
       {t && !f && !isUrl(t) && <p class="hint">Abre o YouTube em outra aba. Copie o link do vídeo, volte e toque em Colar.</p>}
       {t && !f && isUrl(t) && <p class="hint">Continue: o link ainda não aponta para um vídeo do YouTube.</p>}
-      {f && (
+      <Leave>{f && (
         <div class="found">
           <img src={thumb(f.ids[0], true)} alt="" />
           <div>
@@ -112,7 +113,7 @@ function AddMusic({ s, locked }: { s: Session; locked: boolean }) {
             </div>
           </div>
         </div>
-      )}
+      )}</Leave>
     </>
   );
 }
@@ -125,7 +126,7 @@ function Now({ s, cur, locked }: { s: Session; cur: Track; locked: boolean }) {
   const live = Math.max(0, ((r.pausedAt ?? s.now()) - r.startedAt) / 1000);
   const pos = drag.value ?? Math.min(live, cur.dur || live);
   return (
-    <section class="playing" aria-label="Tocando agora">
+    <section class={`playing${useLeaving() ? ' leaving' : ''}`} aria-label="Tocando agora">
       <strong class="copyable">{cur.title || 'Carregando vídeo'}</strong>
       <small>{r.pausedAt !== null ? 'Pausada, ' : ''}pedido de {cur.by}</small>
       <Slider label="Posição da música" value={cur.dur ? pos : 0} min={0} max={cur.dur || 1} step={1} disabled={!cur.dur || locked} format={(v) => clock(v * 1000)}
@@ -143,16 +144,17 @@ export function RadioPanel({ s }: { s: Session }) {
   const op = (o: RadioOp) => s.dispatch({ t: 'radio', op: o });
   const locked = st.config.radio === 'anfitriao' && !s.isHost;
   const quick = (vid: string, title: string) => { radioGesture(); op({ o: 'add', vid, title }); addRecent({ vid, title }); };
+  const list = useFlip<HTMLOListElement>(r.queue.map((q) => q.id).join());
   const old = recents.value.filter((q) => q.vid !== cur?.vid && !r.queue.some((t) => t.vid === q.vid)).slice(0, 5);
   return (
     <div class="pane radio">
       <AddMusic s={s} locked={locked} />
-      {cur && <Now s={s} cur={cur} locked={locked} />}
+      <Leave>{cur && <Now key={cur.id} s={s} cur={cur} locked={locked} />}</Leave>
       {(cur || r.queue.length > 0) && <h3>A seguir</h3>}
       {r.queue.length > 0 ? (
-        <ol class="queue">
+        <ol class="queue" ref={list}>
           {r.queue.map((q, i) => (
-            <li key={q.id}>
+            <li key={q.id} data-key={q.id}>
               <img src={thumb(q.vid)} alt="" loading="lazy" />
               <div><strong>{q.title || 'Vídeo sem título'}</strong><small>{q.by}</small></div>
               {!locked && (

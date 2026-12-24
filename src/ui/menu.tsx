@@ -3,6 +3,7 @@ import { signal, useSignal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import { Icon, toast } from './bits';
 import { tip } from './controls';
+import { Leave } from './motion';
 
 const small = matchMedia('(max-width: 820px), (max-height: 520px)');
 /** Tela pequena, em pé ou deitada. */
@@ -37,13 +38,13 @@ export function Menu({ items }: { items: Item[] }) {
   return (
     <nav class="top" aria-label="Menu" ref={box}>
       <button class="menu-btn" aria-label={fresh ? `Menu, ${fresh} mensagens novas` : 'Menu'} aria-expanded={open.value} onClick={() => { open.value = !open.value; }}><Icon n={open.value ? 'x' : 'menu'} size={22} />{fresh > 0 && <span class="count new">{fresh}</span>}</button>
-      {open.value && (
+      <Leave>{open.value && (
         <div class="menu">
           {items.map((i) => (
             <button key={i.id} aria-pressed={i.on} onClick={() => { open.value = false; i.act(); }}><Icon n={i.icon} /><span>{i.name}</span>{!!i.count && <span class={`count${i.fresh ? ' new' : ''}`}>{i.count}</span>}</button>
           ))}
         </div>
-      )}
+      )}</Leave>
     </nav>
   );
 }

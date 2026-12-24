@@ -104,7 +104,7 @@ export function App() {
       ) : s && ctrl.value ? <Room key={s.code} s={s} c={ctrl.value} /> : <Home />}
       <TipLayer />
       <div class="toasts" role="status" aria-live="polite">
-        {toasts.value.map((t) => <p key={t.id} class={t.tone}>{t.text}</p>)}
+        {toasts.value.map((t) => <p key={t.id} class={`${t.tone}${t.out ? ' leaving' : ''}`}><span>{t.text}</span></p>)}
       </div>
     </>
   );

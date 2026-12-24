@@ -325,6 +325,55 @@ const tests = {
     ok(true, 'ajuda abre com ?');
     return [p];
   },
+  /** O painel de efeito não pode se mexer enquanto o dedo escolhe, e a bola entra na caçapa sem parar no ar. */
+  async efeito(b) {
+    const out = [];
+    for (const [nome, o] of [['computador', {}], ['celular', { size: { width: 390, height: 780 }, hasTouch: true, isMobile: true }], ['deitado', { size: { width: 780, height: 390 }, hasTouch: true, isMobile: true }]]) {
+      const p = await player(b, 'Marina', o);
+      await scene(p, 'Parcial');
+      // Branca colada na tabela: é onde aparecem também os avisos de inclinação.
+      await p.evaluate(() => { const c = window.cacapa.ctrl.value; c.setCam('mira'); });
+      await p.click('.spin-mini');
+      await p.waitForTimeout(500);
+      const at = () => p.evaluate(() => ['.face.big', '.spin-panel', '.tilt', '.spin-mini'].map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((n) => n.toFixed(2)).join(); }).join('|'));
+      const seen = new Set(), names = new Set(), f = await p.locator('.face.big').boundingBox();
+      await p.mouse.move(f.x + f.width / 2, f.y + f.height / 2);
+      await p.mouse.down();
+      for (let i = 0; i <= 40; i++) {
+        const a = i * 0.47, r = (i / 40) * 0.24 * f.width;
+        await p.mouse.move(f.x + f.width / 2 + Math.cos(a) * r, f.y + f.height / 2 + Math.sin(a) * r);
+        await p.evaluate(() => { const c = window.cacapa.ctrl.value; c.minElev.value = Math.random() < 0.5 ? 0 : 0.3; });
+        seen.add(await at());
+        names.add(await p.textContent('.spin-panel header strong'));
+      }
+      await p.mouse.up();
+      ok(names.size >= 6, `${nome}: o texto troca (${names.size} nomes)`);
+      if (seen.size > 1) console.log([...seen].slice(0, 3).join('\n'));
+      ok(seen.size === 1, `${nome}: nada se mexe durante a escolha`);
+      ok(await p.evaluate(() => [...document.querySelectorAll('.spin-panel :is(strong, span, small, p)')].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1)), `${nome}: nenhum texto cortado`);
+      await p.screenshot({ path: `${OUT}efeito-${nome}.png` });
+      if (nome === 'computador') {
+        await p.keyboard.press('Escape');
+        // Encaçapa de verdade e lê a bola desenhada, quadro a quadro.
+        const path = await p.evaluate(async () => {
+          const c = window.cacapa.ctrl.value, s = window.cacapa.session.value, st = structuredClone(s.state.value), g = st.match.game, q = c.stage.g.pockets[4];
+          g.balls = [{ id: 0, x: 0.7, y: 0.2 }, { id: 3, x: q.mx - Math.sign(q.x) * 0.2, y: q.my - Math.sign(q.y) * 0.2 }, { id: 8, x: -0.5, y: 0.1 }, { id: 9, x: -0.6, y: 0.4 }].map((b) => (b.id ? b : { id: 0, x: q.mx - Math.sign(q.x) * 0.55, y: q.my - Math.sign(q.y) * 0.55 }));
+          st.match.shotNo++; st.rev++; s.set(st);
+          await new Promise((r) => setTimeout(r, 300));
+          c.setDir(g.balls[1].x - g.balls[0].x, g.balls[1].y - g.balls[0].y);
+          const out = [];
+          c.setPower(0.5); c.shoot();
+          const t0 = performance.now();
+          await new Promise((done) => { const f = () => { const b = c.stage.balls.get(3), fall = c.anim?.falls.get(3); if (b && fall) out.push([performance.now() - t0, b.x, b.y, b.z, fall.done]); if (fall?.done || performance.now() - t0 > 6000) done(); else requestAnimationFrame(f); }; f(); });
+          return out;
+        });
+        ok(path.length > 4 && path.at(-1)[4], `a bola caiu até o fundo em ${path.length} quadros`);
+        ok(path.slice(1).every((q, i) => q[4] || Math.hypot(q[1] - path[i][1], q[2] - path[i][2], q[3] - path[i][3]) > 1e-4), 'e não parou em nenhum quadro');
+      }
+      out.push(p);
+    }
+    return out;
+  },
   /** Telefone: cada queixa de quem jogou com o dedo, reproduzida com toques de verdade. */
   async toque(b) {
     const p = await player(b, 'Marina', { size: { width: 390, height: 664 }, hasTouch: true, isMobile: true });

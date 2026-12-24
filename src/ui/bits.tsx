@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import type { Mode } from '../rules';
 import { tip } from './controls';
+import { calm, useLeaving } from './motion';
 import { ballColor, isStripe } from '../render/textures';
 
 export function Ball({ id, mode, dim, hit }: { id: number; mode: Mode; dim?: boolean; hit?: boolean }) {
@@ -53,7 +54,7 @@ export function Icon({ n, size = 20 }: { n: string; size?: number }) {
 }
 
 export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const ref = useRef<HTMLDialogElement>(null), out = useLeaving();
   useEffect(() => {
     const d = ref.current!, from = document.activeElement as HTMLElement | null;
     if (!d.open) d.showModal();
@@ -61,7 +62,7 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     return () => { d.close(); if (from?.isConnected) from.focus({ preventScroll: true }); };
   }, []);
   return (
-    <dialog ref={ref} class={wide ? 'wide' : ''} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog ref={ref} class={`${wide ? 'wide' : ''}${out ? ' leaving' : ''}`} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
       <header><h2>{title}</h2><button class="icon" aria-label="Fechar" onClick={onClose}><Icon n="x" /></button></header>
       <div class="body">{children}</div>
     </dialog>
@@ -89,14 +90,15 @@ export function Pick<T extends string | number>({ value, options, onPick, label,
   );
 }
 
-export interface Toast { id: number; text: string; tone: 'foul' | 'info' | 'good' }
+export interface Toast { id: number; text: string; tone: 'foul' | 'info' | 'good'; out?: boolean }
 export const toasts = signal<Toast[]>([]);
 let tid = 0;
 export function toast(text: string, tone: Toast['tone'] = 'info', ms = 4200) {
-  if (toasts.value.some((t) => t.text === text)) return;
+  if (toasts.value.some((t) => t.text === text && !t.out)) return;
   const id = ++tid;
   toasts.value = [...toasts.value.slice(-2), { id, text, tone }];
-  setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, ms);
+  setTimeout(() => { toasts.value = toasts.value.map((t) => (t.id === id ? { ...t, out: true } : t)); }, ms);
+  setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, ms + (calm.matches ? 0 : 240));
 }
 
 /** Força nova leitura do relógio a cada `ms`. */

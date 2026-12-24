@@ -667,7 +667,7 @@ export class Controller {
     }, { passive: false });
 
     const typing = (e: Event) => /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement)?.tagName ?? '');
-    const modal = () => !!document.querySelector('dialog[open]');
+    const modal = () => !!document.querySelector('dialog[open]:not(.leaving)');
     on(window, 'keydown', (e) => {
       if (typing(e) || modal() || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();

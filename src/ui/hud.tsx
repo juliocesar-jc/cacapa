@@ -8,6 +8,7 @@ import { settings } from '../room/profile';
 import { Avatar, Ball, clock, Icon, useTick } from './bits';
 import { tip } from './controls';
 import { compact } from './menu';
+import { Leave, Num, useLeaving } from './motion';
 import { FineAim, PowerBar, SpinControl } from './shot';
 import { aimText, botTag, DECISIONS, groupName, handText, lastShotText, objective, optionText, REASONS } from './text';
 
@@ -27,7 +28,7 @@ function PlayerInfo({ s, c, k }: { s: Session; c: Controller; k: Side }) {
   const level = autoLevel(m);
   const net = !m ? 'Saiu da sala' : m.bot ? botTag(m.bot) : id === s.id ? 'Você' : !m.online ? (level ? 'Caiu, o bot está jogando' : 'Sem conexão') : !link ? 'Conectando' : link.direct ? `Conexão direta${link.rtt ? `, ${Math.round(link.rtt)} ms` : ''}` : 'Conexão pela reserva, mais lenta';
   return (
-    <section class={`ficha p${k}`} id={`ficha-${k}`} aria-label={`Sobre ${m?.nick ?? 'o jogador'}`}>
+    <section class={`ficha p${k}${useLeaving() ? ' leaving' : ''}`} id={`ficha-${k}`} aria-label={`Sobre ${m?.nick ?? 'o jogador'}`}>
       <p class="info-net">{link && m?.online && <i class={`net ${link.direct ? 'ok' : 'relay'}`} />}{net}{id === st.host ? ', abriu a mesa' : ''}</p>
       {x && (
         <dl class="stats">
@@ -66,7 +67,7 @@ function Plate({ s, c, k, open }: { s: Session; c: Controller; k: Side; open: Si
                   : <span class="note">Mesa aberta</span>}
         </span>
       </span>
-      {g.mode === 'brasileira' && <b class="points" aria-label="pontos">{g.score[k]}</b>}
+      {g.mode === 'brasileira' && <Num class="points" value={g.score[k]} />}
       <span class="more-mark"><Icon n="down" size={14} /></span>
     </button>
   );
@@ -101,13 +102,13 @@ export function Scoreboard({ s, c }: { s: Session; c: Controller }) {
     <header class="score" ref={box}>
       <Plate s={s} c={c} k={0} open={open} />
       <div class="mid">
-        {race > 1 && m ? <><b>{m.wins[0]}</b><small>até {race}</small><b>{m.wins[1]}</b></>
+        {race > 1 && m ? <><Num value={m.wins[0]} /><small>até {race}</small><Num value={m.wins[1]} /></>
           : g.mode === 'bola9' || g.mode === 'brasileira' ? <div class="vez"><small>{g.mode === 'bola9' ? 'menor' : 'da vez'}</small>{lowest(g) < 99 && <Ball id={lowest(g)} mode={g.mode} />}</div>
             : <small class="bare">contra</small>}
       </div>
       <Plate s={s} c={c} k={1} open={open} />
       <ShotClock s={s} c={c} />
-      {open.value !== null && <PlayerInfo key={open.value} s={s} c={c} k={open.value} />}
+      <Leave>{open.value !== null && <PlayerInfo key={open.value} s={s} c={c} k={open.value} />}</Leave>
     </header>
   );
 }
@@ -165,12 +166,12 @@ export function Controls({ s, c }: { s: Session; c: Controller }) {
             {g.inHand && c.cam.value === 'topo' && !compact.value && <button onClick={() => c.setCam('mira')}>Mirar daqui</button>}
             {ext && <button onClick={() => s.dispatch({ t: 'extend' })} {...tip('Uma vez por partida')}>+30 s</button>}
           </div>
-          <FineAim c={c} />
-          <SpinControl c={c} />
-          <PowerBar s={s} c={c} />
           {settings.value.hints && side !== null && !c.learned.value && c.cam.value === 'mira' && (m?.stats[side].shots ?? 0) < 3 && <p class="help">{touch ? 'Arraste em qualquer lugar para mirar.' : 'Arraste para mirar. Puxe o taco para baixo e solte.'}</p>}
         </>
       )}
+      <Leave>{mine && <FineAim key="fine" c={c} />}</Leave>
+      <Leave>{mine && <SpinControl key="spin" c={c} />}</Leave>
+      <Leave>{mine && <PowerBar key="power" s={s} c={c} />}</Leave>
     </>
   );
 }
@@ -180,43 +181,43 @@ export function Decision({ s, c }: { s: Session; c: Controller }) {
   const head = useRef<HTMLHeadingElement>(null);
   const shown = !!p && !v.animating && p.who === c.mySide && s.state.value!.phase === 'playing';
   useEffect(() => { if (shown) head.current?.focus({ preventScroll: true }); }, [shown]);
-  if (!p || v.animating || p.who !== c.mySide || s.state.value!.phase !== 'playing') return null;
+  if (!p || v.animating || p.who !== c.mySide || s.state.value!.phase !== 'playing') return <Leave />;
   return (
-    <section class="card decide" role="alertdialog" aria-label="Sua decisão">
+    <Leave><section class="card decide" role="alertdialog" aria-label="Sua decisão">
       <h2 ref={head} tabIndex={-1}>{DECISIONS[p.kind]}</h2>
       <div class="choices">{p.options.map((o, i) => { const t = optionText(o, v.game); return <button key={o} class={i === 0 ? 'primary' : ''} onClick={() => s.option(o)}><strong>{t.label}</strong><small>{t.hint}</small></button>; })}</div>
-    </section>
+    </section></Leave>
   );
 }
 
 /** O outro propôs impasse: pergunta sem tampar a mesa nem agir sozinho. */
 export function StalemateAsk({ s, c }: { s: Session; c: Controller }) {
   const st = s.state.value!, m = st.match, side = c.mySide;
-  if (!m || side === null || st.phase !== 'playing' || !m.stalemate[side ? 0 : 1] || m.stalemate[side]) return null;
+  if (!m || side === null || st.phase !== 'playing' || !m.stalemate[side ? 0 : 1] || m.stalemate[side]) return <Leave />;
   return (
-    <section class="card ask-card" role="alertdialog" aria-label="Proposta de impasse">
+    <Leave><section class="card ask-card" role="alertdialog" aria-label="Proposta de impasse">
       <h2>{nickOf(s, m.players[side ? 0 : 1])} propôs impasse</h2>
       <p>Se você aceitar, a mesa é remontada e o progresso desta partida se perde.</p>
       <div class="choices">
         <button class="primary" onClick={() => s.dispatch({ t: 'stalemate', on: false })}>Continuar jogando</button>
         <button onClick={() => s.dispatch({ t: 'stalemate', on: true })}>Aceitar e remontar</button>
       </div>
-    </section>
+    </section></Leave>
   );
 }
 
 export function Paused({ s, c }: { s: Session; c: Controller }) {
   useTick(500);
   const st = s.state.value!, m = st.match;
-  if (!m || m.pausedAt === null || (st.phase !== 'playing' && st.phase !== 'frameEnd')) return null;
+  if (!m || m.pausedAt === null || (st.phase !== 'playing' && st.phase !== 'frameEnd')) return <Leave />;
   const away = m.players.map((p) => member(st, p)).filter((q) => q && !q.online && !q.auto);
-  if (!away.length) return null;
+  if (!away.length) return <Leave />;
   const side = c.mySide;
   const o = away.find((q) => q!.id !== s.id)!;
   const gone = s.now() - (o?.lostAt ?? s.now());
   const wait = CLAIM_AFTER - gone;
   return (
-    <section class="card pause" role="alertdialog" aria-label="Partida pausada">
+    <Leave><section class="card pause" role="alertdialog" aria-label="Partida pausada">
       <h2>{away.length > 1 ? 'Os dois jogadores caíram' : `${o?.nick} caiu`}</h2>
       <p>O relógio parou e o lugar está guardado: {away.length > 1 ? 'eles têm' : `${o?.nick} tem`} <b>{clock(AUTO_WO - gone)}</b> para voltar.</p>
       {side !== null && (
@@ -225,29 +226,29 @@ export function Paused({ s, c }: { s: Session; c: Controller }) {
           <button disabled={wait > 0} onClick={() => s.dispatch({ t: 'claim' })}><strong>Vencer por W.O.</strong><small>{wait > 0 ? `Libera em ${clock(wait)}` : 'Encerra a partida'}</small></button>
         </div>
       )}
-    </section>
+    </section></Leave>
   );
 }
 
 export function Ending({ s, c }: { s: Session; c: Controller }) {
   const st = s.state.value!, v = c.view.value;
   useTick(500, st.nextAt !== null);
-  if (!v || v.animating || (st.phase !== 'result' && st.phase !== 'frameEnd')) return null;
+  if (!v || v.animating || (st.phase !== 'result' && st.phase !== 'frameEnd')) return <Leave />;
   const left = st.nextAt === null ? 0 : Math.max(0, Math.ceil((st.nextAt - s.now()) / 1000));
   const g: GameState = v.game;
   if (st.phase === 'frameEnd') {
     const w = g.winner === null ? '' : nickOf(s, v.players[g.winner]);
-    return <section class="card end"><h2>{w} venceu a partida {st.match!.frame}</h2><p>{g.reason ? cap(REASONS[g.reason]) : ''}. Placar: {st.match!.wins.join(' a ')}. Próxima em {left} s.</p></section>;
+    return <Leave><section class="card end" key="frame"><h2>{w} venceu a partida {st.match!.frame}</h2><p>{g.reason ? cap(REASONS[g.reason]) : ''}. Placar: {st.match!.wins.join(' a ')}. Próxima em {left} s.</p></section></Leave>;
   }
   const r = st.result;
-  if (!r) return null;
+  if (!r) return <Leave />;
   const me = s.id;
   const seated = st.seats.includes(me);
   const next = st.queue.find((q) => member(st, q)?.online);
   const asked = st.rematch.includes(me);
   const queued = st.queue.includes(me);
   return (
-    <section class={`card end${seated && r.winner && r.winner !== me ? ' lost' : ''}`}>
+    <Leave><section class={`card end${seated && r.winner && r.winner !== me ? ' lost' : ''}`}>
       <h2>{!r.winner ? 'Partida encerrada' : r.winner === me ? 'Você venceu!' : `${nickOf(s, r.winner)} venceu`}</h2>
       <p>{cap(REASONS[r.reason as keyof typeof REASONS] ?? '')}{g.mode === 'brasileira' ? `, ${g.score[0]} a ${g.score[1]}` : r.wins[0] + r.wins[1] > 1 ? `, ${r.wins[0]} a ${r.wins[1]}` : ''}.</p>
       {st.match && (
@@ -262,7 +263,7 @@ export function Ending({ s, c }: { s: Session; c: Controller }) {
         {seated && !next && <button onClick={() => s.dispatch({ t: 'stand' })}><strong>Mudar regras</strong><small>Levanta e volta à preparação</small></button>}
         {!seated && <button class={queued ? '' : 'primary'} onClick={() => s.dispatch({ t: 'queue', on: !queued })}><strong>{queued ? 'Sair da fila' : 'Entrar na fila'}</strong><small>{queued ? `Você é o ${st.queue.indexOf(me) + 1}º` : 'Joga contra quem ganhar'}</small></button>}
       </div>
-    </section>
+    </section></Leave>
   );
 }
 const cap = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : '');

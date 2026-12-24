@@ -9,6 +9,7 @@ import { cueRadius } from '../rules/cue';
 import type { Session } from '../room/session';
 import { Icon } from './bits';
 import { Slider, tip } from './controls';
+import { Leave, useLeaving } from './motion';
 
 const zone = (p: number) => (p < 0.3 ? 'Leve' : p < 0.65 ? 'Média' : p < 0.88 ? 'Forte' : 'Pancada');
 
@@ -20,7 +21,7 @@ export function PowerBar({ s, c }: { s: Session; c: Controller }) {
   const drag = useRef<{ y: number; travel: number; armed: boolean } | null>(null);
   const held = useSignal(false);
   const p = c.power.value;
-  const live = held.value || c.charging.value;
+  const live = held.value || c.charging.value, out = useLeaving();
   const end = (fire: boolean) => {
     if (!drag.current) return;
     drag.current = null;
@@ -54,7 +55,7 @@ export function PowerBar({ s, c }: { s: Session; c: Controller }) {
     e.stopPropagation();
   };
   return (
-    <div class={`power${live ? ' live' : ''}`} style={{ '--p': p }}>
+    <div class={`power${live ? ' live' : ''}${out ? ' leaving' : ''}`} style={{ '--p': p }}>
       {live && <output class="gauge"><b>{Math.round(p * 100)}</b><small>{p < CANCEL ? 'Solte para cancelar' : zone(p)}</small></output>}
       <div
         class="track" role="slider" tabIndex={0} aria-label="Força da tacada" aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p * 100)}
@@ -127,7 +128,7 @@ function CueBallFace({ c, big }: { c: Controller; big?: boolean }) {
 
 /** Miniatura sempre visível; tocar abre a branca grande com o nome do efeito e a inclinação. */
 export function SpinControl({ c }: { c: Controller }) {
-  const open = c.spinning;
+  const open = c.spinning, out = useLeaving();
   const box = useRef<HTMLDivElement>(null);
   const t = c.tip.value;
   const max = maxElevation(c.view.value!.game.mode, c.minElev.value), el = c.elevation, min = c.minElev.value;
@@ -143,8 +144,8 @@ export function SpinControl({ c }: { c: Controller }) {
   }, [open.value]);
   const centered = t.a === 0 && t.b === 0;
   return (
-    <div class="spin" ref={box}>
-      {open.value && (
+    <div class={`spin${out ? ' leaving' : ''}`} ref={box}>
+      <Leave>{open.value && (
         <section class="spin-panel" aria-label="Efeito e inclinação">
           <header><strong>{spinName(t.a, t.b)}</strong><button class="link" disabled={centered} onClick={() => c.setTip(0, 0)}>Centralizar</button></header>
           <CueBallFace c={c} big />
@@ -161,7 +162,7 @@ export function SpinControl({ c }: { c: Controller }) {
             <small class={deg(min) >= 4 ? 'forced' : ''}>{deg(min) >= 4 ? `Mínimo de ${deg(min)}°: há tabela ou bola atrás. Bater mais em cima alivia.` : 'Erga o taco para fazer curva ou saltar.'}</small>
           </div>
         </section>
-      )}
+      )}</Leave>
       <button class="spin-mini" aria-expanded={open.value} aria-label={`Efeito: ${spinName(t.a, t.b)}, taco a ${deg(el)} graus`} onClick={() => { open.value = !open.value; }} {...(open.value ? {} : tip('Efeito na branca e inclinação do taco', 'W A S D'))}>
         <span class="face"><i class="chalk" style={spot(c)} /></span>
         <span class="lbl">{centered ? 'Efeito' : spinName(t.a, t.b)}</span>
@@ -176,10 +177,10 @@ const STEP = 0.25, GAP = 11;
 /** Roda de ajuste fino: gira sem fim, devagar é bem devagar, e cada risco é um "clique" no dedo. */
 export function FineAim({ c }: { c: Controller }) {
   const hold = useRef<{ x: number; v: Speed } | null>(null);
-  const turn = useSignal(0);
+  const turn = useSignal(0), out = useLeaving();
   const stop = () => { hold.current = null; c.aiming.value = false; };
   return (
-    <div class="fine" role="group" aria-label="Ajuste fino da mira" style={{ '--x': `${((turn.value / STEP) * GAP).toFixed(1)}px` }} {...tip('Ajuste fino: arraste para girar a mira bem devagar', '← →')}
+    <div class={`fine${out ? ' leaving' : ''}`} role="group" aria-label="Ajuste fino da mira" style={{ '--x': `${((turn.value / STEP) * GAP).toFixed(1)}px` }} {...tip('Ajuste fino: arraste para girar a mira bem devagar', '← →')}
       onPointerDown={(e) => { if (c.pulling.value) return; const v = new Speed(); v.reset(e.timeStamp); hold.current = { x: e.clientX, v }; e.currentTarget.setPointerCapture(e.pointerId); }}
       onPointerMove={(e) => {
         const h = hold.current;
