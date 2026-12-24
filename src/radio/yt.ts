@@ -36,6 +36,9 @@ export class YtSync {
   private p: YTPlayer | null = null;
   private ready = false;
   private making = false;
+  /** Quando o player atual começou a carregar, e quantas vezes seguidas ele não respondeu. */
+  private madeAt = 0;
+  private fails = 0;
   private radio: Radio | null = null;
   private loaded = '';
   private loadedAt = 0;
@@ -66,15 +69,16 @@ export class YtSync {
   private async make() {
     if (this.making || this.p) return;
     this.making = true;
-    try { await loadApi(); } catch { this.making = false; this.on.status('offline'); return; }
+    try { await loadApi(); } catch { this.on.status('offline'); return; } finally { this.making = false; }
     if (this.dead) return;
+    this.madeAt = Date.now();
     const el = document.createElement('div');
     this.host.replaceChildren(el);
     this.p = new window.YT!.Player(el, {
       width: '100%', height: '100%', host: 'https://www.youtube-nocookie.com',
       playerVars: { autoplay: 1, controls: 0, disablekb: 1, playsinline: 1, rel: 0, iv_load_policy: 3, origin: location.origin },
       events: {
-        onReady: () => { this.ready = true; this.p!.setVolume(this.volume); this.follow(); },
+        onReady: () => { this.ready = true; this.fails = 0; this.p!.setVolume(this.volume); this.follow(); },
         onStateChange: (e: { data: number }) => this.state(e.data),
         onError: (e: { data: number }) => { const c = this.radio?.current; if (c && c.id === this.loaded) this.on.error(c.id, e.data); },
       },
@@ -101,7 +105,17 @@ export class YtSync {
       return;
     }
     if (!this.p) { void this.make(); return; }
-    if (!this.ready) return;
+    if (!this.ready) {
+      // O quadro do YouTube pode falhar ao carregar sem avisar: descarta e tenta de novo, com espera crescente.
+      if (Date.now() - this.madeAt > Math.min(30000, 8000 + this.fails * 4000)) {
+        this.fails++;
+        this.on.status('offline');
+        try { this.p.destroy(); } catch { /* nem chegou a existir */ }
+        this.p = null;
+        this.loaded = '';
+      }
+      return;
+    }
     const want = Math.max(0, ((r!.pausedAt ?? this.now()) - r!.startedAt) / 1000);
     if (this.loaded !== c.id) {
       this.loaded = c.id;

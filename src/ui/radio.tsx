@@ -34,7 +34,7 @@ export function RadioDock({ s, yt, onOpen, open }: { s: Session; yt: { current: 
     <section class={`dock${cur && on ? '' : ' idle'}${open ? ' big' : ''}`} aria-label="Rádio">
       <div class="video" ref={yt} hidden={!cur || !on || realSpeaker.value !== 'off'} />
       <button class="title" aria-expanded={open} onClick={onOpen} {...(open ? {} : tip(cur ? 'Abrir a rádio' : 'Cole um link do YouTube e todo mundo ouve junto'))}>
-        {!on ? <><Icon n="radio" /><span>Rádio desligada para você</span></> : cur ? <span class="two"><strong>{cur.title || 'Carregando vídeo'}</strong><small>{paused ? 'Pausada' : `Pedido de ${cur.by}`}</small></span> : <><Icon n="radio" /><span>Colocar música</span></>}
+        {!on ? <><Icon n="radio" /><span>Rádio desligada para você</span></> : cur ? <span class="two"><strong>{cur.title || 'Carregando vídeo'}</strong><small>{st === 'offline' ? 'O YouTube não respondeu, tentando de novo' : paused ? 'Pausada' : `Pedido de ${cur.by}`}</small></span> : <><Icon n="radio" /><span>Colocar música</span></>}
       </button>
       {cur && on && (st === 'blocked' ? <button class="primary" onClick={radioGesture}><Icon n="sound" /> Ativar som</button> : !locked && (
         <>
