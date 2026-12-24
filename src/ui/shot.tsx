@@ -5,6 +5,7 @@ import type { Controller } from '../game/controller';
 import { buzz } from '../game/haptics';
 import { Speed } from '../game/steer';
 import { maxElevation } from '../rules';
+import { cueRadius } from '../rules/cue';
 import type { Session } from '../room/session';
 import { Icon } from './bits';
 import { Slider, tip } from './controls';
@@ -97,41 +98,40 @@ const spinWhy = (a: number, b: number) =>
     : Math.abs(b) >= Math.abs(a) ? (b > 0 ? 'A branca continua andando depois do contato.' : 'A branca volta depois do contato.')
       : 'Muda o ângulo quando a branca toca a tabela.';
 
+/** A bola do painel é a branca vista pelo olho de quem taca, em escala: posição e tamanho da sola são os reais. */
+const spot = (c: Controller) => { const t = c.tip.value, d = `${(cueRadius(0) / c.stage.g.spec.R) * 100}%`; return { left: `${50 + t.a * 50}%`, top: `${50 - t.b * 50}%`, width: d, height: d }; };
 function CueBallFace({ c, big }: { c: Controller; big?: boolean }) {
-  const t = c.tip.value;
   const held = useRef(false);
-  // O círculo útil (0,5 do raio da bola) ocupa 78% do desenho.
-  const span = LIMIT / 0.78;
   const move = (e: PointerEvent & { currentTarget: HTMLElement }) => {
     const r = e.currentTarget.getBoundingClientRect();
-    let a = ((e.clientX - r.left) / r.width - 0.5) * 2 * span, b = -((e.clientY - r.top) / r.height - 0.5) * 2 * span;
+    let a = ((e.clientX - r.left) / r.width - 0.5) * 2, b = -((e.clientY - r.top) / r.height - 0.5) * 2;
     // Ímã no centro e nos eixos, para acertar o efeito puro sem esforço.
     if (Math.hypot(a, b) < 0.045) a = b = 0;
     else { if (Math.abs(a) < 0.022) a = 0; if (Math.abs(b) < 0.022) b = 0; }
     c.setTip(a, b);
   };
-  const pos = { left: `${50 + (t.a / span) * 50}%`, top: `${50 - (t.b / span) * 50}%` };
   return (
     <div class={`face${big ? ' big' : ''}`} role="group" aria-label="Ponto em que o taco toca a branca" onDblClick={() => c.setTip(0, 0)}
       onPointerDown={(e) => { held.current = true; e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
       onPointerMove={(e) => { if (held.current) move(e); }} onPointerUp={() => { held.current = false; }} onPointerCancel={() => { held.current = false; }}>
       <svg viewBox="-50 -50 100 100" aria-hidden="true">
-        <circle class="g" r="39" /><circle class="g" r="26" /><circle class="g" r="13" />
-        <path class="x" d="M-39 0H-5M5 0H39M0-39V-5M0 5V39" />
-        {(t.a !== 0 || t.b !== 0) && <line class="v" x1="0" y1="0" x2={(t.a / span) * 50} y2={(-t.b / span) * 50} />}
+        <path class="out" fill-rule="evenodd" d={`M0-50a50 50 0 1 0 .01 0zM0-${LIMIT * 50}a${LIMIT * 50} ${LIMIT * 50} 0 1 0 .01 0z`} />
+        <circle class="g" r={LIMIT * 50} /><circle class="g" r={LIMIT * 25} />
+        <path class="x" d={`M${-LIMIT * 50} 0H${LIMIT * 50}M0 ${-LIMIT * 50}V${LIMIT * 50}`} />
       </svg>
-      <i class="chalk" style={pos} />
+      <i class="chalk" style={spot(c)} />
     </div>
   );
 }
 
 /** Miniatura sempre visível; tocar abre a branca grande com o nome do efeito e a inclinação. */
 export function SpinControl({ c }: { c: Controller }) {
-  const open = useSignal(false);
+  const open = c.spinning;
   const box = useRef<HTMLDivElement>(null);
-  const t = c.tip.value, span = LIMIT / 0.78;
+  const t = c.tip.value;
   const max = maxElevation(c.view.value!.game.mode, c.minElev.value), el = c.elevation, min = c.minElev.value;
   const deg = (x: number) => Math.round((x * 180) / Math.PI);
+  useEffect(() => () => { open.value = false; }, [c]);
   useEffect(() => {
     if (!open.value) return;
     const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) open.value = false; };
@@ -162,7 +162,7 @@ export function SpinControl({ c }: { c: Controller }) {
         </section>
       )}
       <button class="spin-mini" aria-expanded={open.value} aria-label={`Efeito: ${spinName(t.a, t.b)}, taco a ${deg(el)} graus`} onClick={() => { open.value = !open.value; }} {...(open.value ? {} : tip('Efeito na branca e inclinação do taco', 'W A S D'))}>
-        <span class="face"><i class="chalk" style={{ left: `${50 + (t.a / span) * 50}%`, top: `${50 - (t.b / span) * 50}%` }} /></span>
+        <span class="face"><i class="chalk" style={spot(c)} /></span>
         <span class="lbl">{centered ? 'Efeito' : spinName(t.a, t.b)}</span>
         {deg(el) >= 4 && <span class={`deg${deg(min) >= 4 ? ' forced' : ''}`}><Icon n="tilt" size={13} />{deg(el)}°</span>}
       </button>

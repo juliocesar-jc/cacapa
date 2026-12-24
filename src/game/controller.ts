@@ -11,6 +11,8 @@ import type { Session } from '../room/session';
 import { settings } from '../room/profile';
 import { sfx } from '../audio/sfx';
 import { radioLevel, radioPlaying, setListener } from '../radio/player';
+import { member } from '../room/state';
+import type { CueStyle } from '../render/cue';
 import { Stage, type CamMode } from '../render/stage';
 import { aimGuide } from './guide';
 import { buzz, strike } from './haptics';
@@ -46,6 +48,11 @@ export class Controller {
   readonly tip = signal({ a: 0, b: 0 });
   readonly elev = signal(0);
   readonly minElev = signal(0);
+  /** Painel de efeito aberto: a câmera chega perto da branca. */
+  readonly spinning = signal(false);
+  private tipKeys = 0;
+  /** Partida cujos tacos já estão prontos. */
+  private cuesFor = '';
   readonly pocket = signal<number | null>(null);
   readonly safety = signal(false);
   readonly push = signal(false);
@@ -365,6 +372,12 @@ export class Controller {
     else if (e.k === 'land') sfx.land(e.s, 0);
   }
 
+  /** Cada lado joga com um taco, e cada bot tem o seu. */
+  private cueStyle(side: Side): CueStyle {
+    const s = this.session.state.value;
+    return (s && member(s, this.view.value?.players[side] ?? null)?.bot) || (side ? 'petroleo' : 'vinho');
+  }
+
   private play(dt: number) {
     const a = this.anim!;
     const t = performance.now() / 1000 - a.start;
@@ -398,6 +411,7 @@ export class Controller {
       this.stage.place(id, s.x, s.y, s.z);
     });
     // Taco: avança até a bola e some.
+    this.stage.setCueStyle(this.cueStyle(a.by));
     const k = t < 0 ? 1 + t / STRIKE : 1;
     const pull = t < 0 ? this.pull * (1 - k * k) : -Math.min(0.045, t * 0.5);
     const c = a.sim.tracks[a.sim.ids.indexOf(0)][0];
@@ -497,7 +511,7 @@ export class Controller {
       this.turnByGlide(dt);
       const t = this.tip.value, k = dt * 0.8;
       const ka = (this.keys.has('d') ? k : 0) - (this.keys.has('a') ? k : 0), kb = (this.keys.has('w') ? k : 0) - (this.keys.has('s') ? k : 0);
-      if (ka || kb) this.setTip(t.a + ka, t.b + kb);
+      if (ka || kb) { this.setTip(t.a + ka, t.b + kb); this.tipKeys = 0.9; } else this.tipKeys -= dt;
       if (this.keys.has('e')) this.setElev(this.elevation + dt * 0.5);
       if (this.keys.has('q')) this.setElev(this.elevation - dt * 0.5);
       if (this.spaceHeld) {
@@ -552,6 +566,9 @@ export class Controller {
     // Nunca desenha o taco dentro da mesa, nem durante a suavização da mira dos outros.
     if (show) s.el = Math.max(s.el, cueFloor({ ...g, balls: this.balls }, s, this.cue));
     this.stage.cueLift = this.cam.value === 'mira' && show ? s.el : 0;
+    this.stage.closeUp = mine && this.power.value === 0 && (this.spinning.value || this.tipKeys > 0);
+    if (this.cuesFor !== v.match) { this.cuesFor = v.match; for (const k of [0, 1] as const) this.stage.prepareCue(this.cueStyle(k)); }
+    this.stage.setCueStyle(this.cueStyle(g.turn));
     this.stage.setCue({ x: this.cue.x, y: this.cue.y, dx: s.dx, dy: s.dy, el: s.el, a: s.a, b: s.b, pull: 0.012 + s.pw * 0.22, visible: show && !this.placing.value });
     this.stage.setHand(this.cue.x, this.cue.y, mine && !!g.inHand, !this.badSpot.value);
     this.stage.setPockets(mine && needsPocket(g) && !this.safety.value, show && needsPocket(g) ? this.pocket.value : null);

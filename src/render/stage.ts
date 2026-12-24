@@ -4,19 +4,20 @@ import { tableOf } from '../rules';
 import { tableGeometry, type TableGeometry } from '../physics/table';
 import { ballTexture, blobTexture, caquinhoTexture, CLOTHS, wallTexture, woodTexture } from './textures';
 import { BACK, FRAME } from '../rules/cue';
+import { Cue, type CueStyle, type CueView } from './cue';
 import { CABINET, ROOM, stepLoose, type Loose, type Solid } from './loose';
 import type { GuideView, Pt } from '../game/guide';
 import { addGlow, AimGuide, PULSE, type Glow } from './aimline';
 import { buildTable } from './table';
 
 export type CamMode = 'mira' | 'topo' | 'livre';
-export interface CueView { x: number; y: number; dx: number; dy: number; el: number; a: number; b: number; pull: number; visible: boolean }
 
 const FLOOR = ROOM.floor;
 const GOOD = '#fff8ea', WRONG = '#ff7a5c';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const P = (x: number, y: number, z: number, o = new THREE.Vector3()) => o.set(x, z, -y);
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt));
+const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 
 export interface BallObj { id: number; glow: Glow; mesh: THREE.Mesh; blob: THREE.Mesh; x: number; y: number; z: number; visible: boolean }
 
@@ -37,6 +38,9 @@ export class Stage {
   private topPan = { x: 0, y: 0 };
   /** Inclinação do taco: a câmera da mira sobe junto para ele não tampar a jogada. */
   cueLift = 0;
+  /** Escolhendo o efeito: a câmera chega perto, na altura do taco, para ver a sola no ponto escolhido. */
+  closeUp = false;
+  private near = 0;
   /** Espaço ocupado pela interface, em pixels, para centralizar a mesa no que sobra. */
   inset = { top: 0, right: 0, bottom: 0, left: 0 };
   /** Colunas de botões dos lados: só a vista de cima desvia delas. */
@@ -56,7 +60,7 @@ export class Stage {
   private table: THREE.Group | null = null;
   private lamp = new THREE.Group();
   private spots: THREE.SpotLight[] = [];
-  private cue = new THREE.Group();
+  private cue = new Cue();
   private guide = new AimGuide();
   /** Bola visada e há quanto tempo: o pulso começa no alto. */
   private aimed: { id: number; since: number; k: number } | null = null;
@@ -85,7 +89,7 @@ export class Stage {
     this.scene.fog = new THREE.Fog('#0d0906', 4.5, 9);
     this.buildRoom();
     this.buildLights();
-    this.buildCue();
+    this.scene.add(this.cue.group);
     this.scene.add(this.guide.group);
 
     const flat = (color: string, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, toneMapped: false });
@@ -241,26 +245,6 @@ export class Stage {
     this.scene.add(amber, teal);
   }
 
-  private buildCue() {
-    const add = (r1: number, r2: number, len: number, z: number, mat: THREE.Material) => {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, len, 24), mat);
-      m.rotation.x = -Math.PI / 2;
-      m.position.z = z + len / 2;
-      m.castShadow = true;
-      this.cue.add(m);
-    };
-    // O taco se estende para +z local, com a sola na origem.
-    add(0.0062, 0.0063, 0.008, 0, new THREE.MeshStandardMaterial({ color: '#2f6f9e', roughness: 0.95 }));
-    add(0.0064, 0.0066, 0.022, 0.008, new THREE.MeshStandardMaterial({ color: '#f1ead9', roughness: 0.4 }));
-    add(0.0066, 0.0102, 0.72, 0.03, new THREE.MeshPhysicalMaterial({ map: woodTexture([214, 168, 108], 31, [1, 2]), roughness: 0.4, clearcoat: 0.6 }));
-    add(0.0103, 0.0106, 0.016, 0.75, new THREE.MeshStandardMaterial({ color: '#c49a4e', metalness: 0.9, roughness: 0.3 }));
-    add(0.0106, 0.0122, 0.2, 0.766, new THREE.MeshPhysicalMaterial({ map: woodTexture([88, 20, 16], 33, [1, 2]), roughness: 0.3, clearcoat: 0.8 }));
-    add(0.0123, 0.0136, 0.3, 0.966, new THREE.MeshStandardMaterial({ color: '#16211d', roughness: 0.8 }));
-    add(0.0137, 0.0143, 0.17, 1.266, new THREE.MeshPhysicalMaterial({ map: woodTexture([88, 20, 16], 34, [1, 2]), roughness: 0.3, clearcoat: 0.8 }));
-    this.scene.add(this.cue);
-    this.cue.visible = false;
-  }
-
   setTable(mode: Mode, cloth: keyof typeof CLOTHS) {
     const kind = tableOf(mode);
     const key = kind + cloth;
@@ -388,21 +372,10 @@ export class Stage {
 
   /* ----------------------------------------------------- taco, mira, marcas */
 
-  setCue(c: CueView) {
-    this.cue.visible = c.visible;
-    if (!c.visible) return;
-    const R = this.g.spec.R, ce = Math.cos(c.el), se = Math.sin(c.el);
-    const rx = c.dy, ry = -c.dx;
-    const depth = Math.sqrt(Math.max(0, 1 - c.a * c.a - c.b * c.b));
-    // Ponto da sola na bola, recuado ao longo do taco.
-    const back = R * depth + 0.004 + c.pull;
-    const ux = se * c.dx, uy = se * c.dy, uz = ce;
-    const x = c.x + R * (c.a * rx + c.b * ux) - back * ce * c.dx;
-    const y = c.y + R * (c.a * ry + c.b * uy) - back * ce * c.dy;
-    const z = R + R * c.b * uz + back * se;
-    P(x, y, z, this.cue.position);
-    this.cue.lookAt(P(x - ce * c.dx, y - ce * c.dy, z + se));
-  }
+  setCue(c: CueView) { this.cue.place(c, this.g.spec.R); }
+  setCueStyle(k: CueStyle) { this.cue.setStyle(k); }
+  /** Manda as texturas para a placa antes da hora, para a troca de vez não engasgar. */
+  prepareCue(k: CueStyle) { for (const t of Object.values(this.cue.textures(k))) this.renderer.initTexture(t); }
 
   setGuide(v: GuideView | null) {
     if (!v) { this.guide.hide(); this.setAimed(null); return; }
@@ -514,14 +487,16 @@ export class Stage {
       this.lift = damp(this.lift, this.cueLift > 0.08 ? this.cueLift + 0.2 : 0, 6, dt);
       this.reach = damp(this.reach, this.far ?? 1, 7, dt);
       // Em pé sobra altura: um pouco mais de cima mostra mais mesa e menos parede.
-      const pitch = Math.min(1.35, Math.max(this.pitch + (w < h ? 0.1 : 0), this.lift)), dist = this.dist * (w < h ? 1.12 : 1);
+      this.near = damp(this.near, this.closeUp ? 1 : 0, 9, dt);
+      const n = this.near;
+      const pitch = Math.min(1.35, Math.max(lerp(this.pitch + (w < h ? 0.1 : 0), 0.15, n), this.lift)), dist = lerp(this.dist * (w < h ? 1.12 : 1), w < h ? 0.5 : 0.4, n);
       const back = Math.cos(pitch) * dist, z = 0.05 + Math.sin(pitch) * dist;
       P(x - dx * back, y - dy * back, z, pos);
       // Branca um pouco abaixo do meio. Se a bola visada for sair por cima, a câmera olha mais para longe.
       const free = Math.max(0.3, (h - inset.top - inset.bottom) / h), R = this.g.spec.R;
       const near = Math.atan2(z - R, back), away = Math.atan2(z - R * 2, back + this.reach);
       let down = near - Math.atan(0.24 * free * T);
-      down = Math.max(near - Math.atan(0.74 * free * T), Math.min(down, away + Math.atan(0.8 * free * T)));
+      down = lerp(Math.max(near - Math.atan(0.74 * free * T), Math.min(down, away + Math.atan(0.8 * free * T))), near, n);
       P(x - dx * (back - Math.cos(down)), y - dy * (back - Math.cos(down)), z - Math.sin(down), look);
     } else {
       const o = this.orbit;

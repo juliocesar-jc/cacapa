@@ -277,9 +277,11 @@ export function useInset(c: Controller, drawer: boolean, playing: boolean, lobby
       c.stage.inset = lobby && !small ? { top: 0, bottom: 0, left: 470, right: drawer ? 350 : 0 }
         : tight ? { top: playing ? (wide ? 56 : 74) + safe('t') : 0, bottom: playing ? (wide ? 62 : 84) + safe('b') : 0, left: 8 + safe('l'), right: 8 + safe('r') }
           : { top: playing ? 118 : 0, bottom: playing ? 84 : 0, left: 0, right: drawer ? 350 : 0 };
+      // Com o painel de efeito aberto, a branca vai para o espaço que sobra.
+      if (c.spinning.value && c.cam.value === 'mira') { if (wide) c.stage.inset.left = 430; else if (tight) c.stage.inset.bottom = 262 + safe('b'); }
     };
     f();
     addEventListener('resize', f);
     return () => removeEventListener('resize', f);
-  }, [c, drawer, playing, lobby, compact.value]);
+  }, [c, drawer, playing, lobby, compact.value, c.spinning.value, c.cam.value]);
 }
