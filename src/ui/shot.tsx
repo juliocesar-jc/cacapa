@@ -101,9 +101,10 @@ const spinWhy = (a: number, b: number) =>
 /** A bola do painel é a branca vista pelo olho de quem taca, em escala: posição e tamanho da sola são os reais. */
 const spot = (c: Controller) => { const t = c.tip.value, d = `${(cueRadius(0) / c.stage.g.spec.R) * 100}%`; return { left: `${50 + t.a * 50}%`, top: `${50 - t.b * 50}%`, width: d, height: d }; };
 function CueBallFace({ c, big }: { c: Controller; big?: boolean }) {
-  const held = useRef(false);
-  const move = (e: PointerEvent & { currentTarget: HTMLElement }) => {
-    const r = e.currentTarget.getBoundingClientRect();
+  // A medida vale do toque ao soltar: nada que mude na tela no meio do gesto mexe no ponto escolhido.
+  const held = useRef<DOMRect | null>(null);
+  const move = (e: PointerEvent) => {
+    const r = held.current!;
     let a = ((e.clientX - r.left) / r.width - 0.5) * 2, b = -((e.clientY - r.top) / r.height - 0.5) * 2;
     // Ímã no centro e nos eixos, para acertar o efeito puro sem esforço.
     if (Math.hypot(a, b) < 0.045) a = b = 0;
@@ -112,8 +113,8 @@ function CueBallFace({ c, big }: { c: Controller; big?: boolean }) {
   };
   return (
     <div class={`face${big ? ' big' : ''}`} role="group" aria-label="Ponto em que o taco toca a branca" onDblClick={() => c.setTip(0, 0)}
-      onPointerDown={(e) => { held.current = true; e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
-      onPointerMove={(e) => { if (held.current) move(e); }} onPointerUp={() => { held.current = false; }} onPointerCancel={() => { held.current = false; }}>
+      onPointerDown={(e) => { held.current = e.currentTarget.getBoundingClientRect(); e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
+      onPointerMove={(e) => { if (held.current) move(e); }} onPointerUp={() => { held.current = null; }} onPointerCancel={() => { held.current = null; }}>
       <svg viewBox="-50 -50 100 100" aria-hidden="true">
         <path class="out" fill-rule="evenodd" d={`M0-50a50 50 0 1 0 .01 0zM0-${LIMIT * 50}a${LIMIT * 50} ${LIMIT * 50} 0 1 0 .01 0z`} />
         <circle class="g" r={LIMIT * 50} /><circle class="g" r={LIMIT * 25} />
@@ -156,15 +157,15 @@ export function SpinControl({ c }: { c: Controller }) {
             <div>
               <span>Taco a {deg(el)}°{deg(el) >= 25 ? ', salto e curva' : ''}</span>
               <Slider label="Inclinação do taco" value={el} min={0} max={max} step={0.01} floor={min} format={(v) => `${deg(v)} graus`} onInput={(v) => c.setElev(v)} />
-              {deg(min) >= 4 && <small>Mínimo de {deg(min)}° aqui: há tabela ou bola atrás. Bater mais em cima alivia.</small>}
             </div>
+            <small class={deg(min) >= 4 ? 'forced' : ''}>{deg(min) >= 4 ? `Mínimo de ${deg(min)}°: há tabela ou bola atrás. Bater mais em cima alivia.` : 'Erga o taco para fazer curva ou saltar.'}</small>
           </div>
         </section>
       )}
       <button class="spin-mini" aria-expanded={open.value} aria-label={`Efeito: ${spinName(t.a, t.b)}, taco a ${deg(el)} graus`} onClick={() => { open.value = !open.value; }} {...(open.value ? {} : tip('Efeito na branca e inclinação do taco', 'W A S D'))}>
         <span class="face"><i class="chalk" style={spot(c)} /></span>
         <span class="lbl">{centered ? 'Efeito' : spinName(t.a, t.b)}</span>
-        {deg(el) >= 4 && <span class={`deg${deg(min) >= 4 ? ' forced' : ''}`}><Icon n="tilt" size={13} />{deg(el)}°</span>}
+        <span class={`deg${deg(min) >= 4 ? ' forced' : ''}${deg(el) < 4 ? ' none' : ''}`}><Icon n="tilt" size={13} />{deg(el)}°</span>
       </button>
     </div>
   );
