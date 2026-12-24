@@ -32,6 +32,14 @@ export function saveSettings(p: Partial<Settings>) {
   write('cacapa.ajustes', settings.value);
 }
 
+/** Últimas músicas que coloquei, para repetir com um toque. */
+export interface Recent { vid: string; title: string }
+export const recents = signal<Recent[]>(((v) => (Array.isArray(v.list) ? v.list.filter((q) => q && /^[\w-]{11}$/.test(q.vid)).slice(0, 12) : []))(read('cacapa.musicas', { list: [] as Recent[] })));
+export function addRecent(r: Recent) {
+  recents.value = [{ vid: r.vid, title: r.title.slice(0, 120) }, ...recents.value.filter((q) => q.vid !== r.vid)].slice(0, 12);
+  write('cacapa.musicas', { list: recents.value });
+}
+
 const token = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => (b % 36).toString(36)).join('');
 
 /**

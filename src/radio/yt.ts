@@ -141,6 +141,18 @@ export class YtSync {
   }
 }
 
+/** Seleções prontas, dos canais de quem gravou ou montou. Todas permitem tocar fora do YouTube. */
+export const STATIONS: { vid: string; name: string; title: string }[] = [
+  { vid: 'IjQy4iZWzzs', name: 'Samba de raiz', title: 'Pagode da Garagem ao vivo: roda de samba de raiz' },
+  { vid: 'EMKupc9_FfM', name: 'Pagode 90', title: 'Pagode do Leleco: 1 hora de pagode 90 na praia' },
+  { vid: '-kd8wWDR3MM', name: 'Blues de salão', title: 'Midnight Pool Hall Blues' },
+  { vid: 'qxC8Mqv__9I', name: 'Jazz de sinuca', title: 'Vintage Pool Hall Jazz' },
+  { vid: 'cekIPQbKiWA', name: 'MPB de barzinho', title: 'Voz e violão: MPB para barzinho' },
+  { vid: 'zFfXdXA83bo', name: 'Modão', title: 'Modão na roça: sertanejo raiz' },
+  { vid: '50t1EN9rqKk', name: 'Forró', title: '1 hora de forró pé de serra' },
+  { vid: 'lTRiuFIWV54', name: 'Lo-fi', title: '1 A.M Study Session, Lofi Girl' },
+];
+
 /** Extrai os ids de vídeo de um texto com um ou mais links. */
 export function parseVideos(text: string): string[] {
   const out: string[] = [];

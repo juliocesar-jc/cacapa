@@ -528,7 +528,9 @@ function unpause(s: RoomState, now: number) {
 function radio(s: RoomState, from: string, op: RadioOp, now: number): string | null {
   const r = s.radio;
   const report = op.o === 'info' || op.o === 'ended' || op.o === 'error';
-  if (!report && op.o !== 'add' && s.config.radio === 'anfitriao' && from !== s.host) return 'só o anfitrião controla a rádio';
+  // Mesmo com a fila travada, cada um pode desistir do próprio pedido.
+  const mine = op.o === 'remove' && r.queue.some((q) => q.id === op.id && q.from === from);
+  if (!report && op.o !== 'add' && !mine && s.config.radio === 'anfitriao' && from !== s.host) return 'só o anfitrião controla a rádio';
   const next = () => {
     r.current = r.queue.shift() ?? null;
     r.startedAt = now + 800;
