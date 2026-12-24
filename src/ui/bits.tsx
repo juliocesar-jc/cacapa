@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import type { Mode } from '../rules';
+import { tip } from './controls';
 import { ballColor, isStripe } from '../render/textures';
 
 export function Ball({ id, mode, dim, hit }: { id: number; mode: Mode; dim?: boolean; hit?: boolean }) {
@@ -35,7 +36,10 @@ const PATHS: Record<string, string> = {
   play: 'M7 5l12 7-12 7Z', pause: 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z', next: 'M5 5l10 7-10 7ZM17 5h2v14h-2z',
   up: 'M6 14l6-6 6 6', x: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5',
   aim: 'M12 3v5M12 16v5M3 12h5M16 12h5M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z', top: 'M3 7h18v10H3zM12 7v10', orbit: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM21 12c0 2.5-4 4.5-9 4.5S3 14.5 3 12s4-4.5 9-4.5M18 4.5l3 3-3.5 2',
-  sound: 'M4 10v4h4l5 4V6L8 10ZM16.5 9a4 4 0 0 1 0 6',
+  sound: 'M4 10v4h4l5 4V6L8 10ZM16.5 9a4 4 0 0 1 0 6', mute: 'M4 10v4h4l5 4V6L8 10ZM17 9.5l5 5M22 9.5l-5 5',
+  tilt: 'M3 20h18M4 17L20 6', help: 'M9 9a3 3 0 1 1 4.2 2.8c-.8.4-1.2 1-1.2 2.2M12 17.5v.1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z',
+  keys: 'M3 7h18v10H3zM7 11h.1M11 11h.1M15 11h.1M8 14h8', paste: 'M9 5H6v15h12V5h-3M9 3h6v4H9z', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM16 16l5 5',
+  down: 'M6 10l6 6 6-6', flag: 'M5 21V4M5 5h13l-3 4 3 4H5',
 };
 const SOLID = new Set(['play', 'pause', 'next']);
 export function Icon({ n, size = 20 }: { n: string; size?: number }) {
@@ -48,7 +52,12 @@ export function Icon({ n, size = 20 }: { n: string; size?: number }) {
 
 export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
+  useEffect(() => {
+    const d = ref.current!, from = document.activeElement as HTMLElement | null;
+    if (!d.open) d.showModal();
+    // Ao fechar, o foco volta para quem abriu.
+    return () => { d.close(); if (from?.isConnected) from.focus({ preventScroll: true }); };
+  }, []);
   return (
     <dialog ref={ref} class={wide ? 'wide' : ''} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
       <header><h2>{title}</h2><button class="icon" aria-label="Fechar" onClick={onClose}><Icon n="x" /></button></header>
@@ -57,11 +66,22 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   );
 }
 
-export function Pick<T extends string | number>({ value, options, onPick, label, disabled }: { value: T; options: [T, string][]; onPick: (v: T) => void; label: string; disabled?: boolean }) {
+export type Choice<T> = [value: T, label: string, hint?: string];
+export function Pick<T extends string | number>({ value, options, onPick, label, disabled }: { value: T; options: Choice<T>[]; onPick: (v: T) => void; label: string; disabled?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const move = (e: KeyboardEvent) => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!d || disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const k = (options.findIndex(([v]) => v === value) + d + options.length) % options.length;
+    onPick(options[k][0]);
+    (box.current!.children[k] as HTMLElement).focus();
+  };
   return (
-    <div class="pick" role="radiogroup" aria-label={label}>
-      {options.map(([v, t]) => (
-        <button key={v} role="radio" aria-checked={v === value} disabled={disabled} onClick={() => onPick(v)}>{t}</button>
+    <div class="pick" role="radiogroup" aria-label={label} ref={box} onKeyDown={move}>
+      {options.map(([v, t, h]) => (
+        <button key={v} type="button" role="radio" aria-checked={v === value} tabIndex={v === value ? 0 : -1} disabled={disabled} onClick={() => onPick(v)} {...(h ? tip(h) : {})}>{t}</button>
       ))}
     </div>
   );

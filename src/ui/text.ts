@@ -1,5 +1,5 @@
-import { finalBall, groupOf, legalTargets, lowest, needsPocket, onFinal, other, remaining, type EndReason, type Foul, type GameState, type Group, type InHand, type Mode, type Option, type Side } from '../rules';
-import type { BotLevel } from '../room/state';
+import { finalBall, legalTargets, lowest, needsPocket, onFinal, other, remaining, type EndReason, type Foul, type GameState, type Group, type InHand, type Mode, type Option, type Side } from '../rules';
+import type { BotLevel, Guide } from '../room/state';
 
 export const MODES: Record<Mode, { name: string; line: string }> = {
   bola8: { name: 'Bola 8', line: 'Lisas contra listradas. A 8 decide.' },
@@ -7,6 +7,20 @@ export const MODES: Record<Mode, { name: string; line: string }> = {
   brasileira: { name: 'Sinuca brasileira', line: 'Sete bolas, bola da vez, castigo e pontos.' },
   bola9: { name: 'Bola 9', line: 'Sempre na menor. Quem mata a 9 leva.' },
 };
+/** Explicações da preparação: uma frase no tooltip e o detalhe ao tocar em "?". */
+export const OPTIONS = {
+  raceTo: { name: 'Vence quem fizer', tip: 'Quantas partidas alguém precisa ganhar para vencer o confronto.', more: 'Com 1, uma partida decide tudo. Com 3, joga-se até alguém ganhar três, e o placar do confronto fica no meio, entre os dois nomes.' },
+  clock: { name: 'Tempo por tacada', tip: 'Quanto cada um tem para jogar. Estourar o tempo é falta.', more: 'O relógio só corre com as bolas paradas. Cada jogador pode pedir +30 s uma vez por partida. Na saída há 15 s a mais. Se alguém cair, o relógio para.' },
+  guide: { name: 'Linhas de mira', tip: 'Quanto a mesa mostra sobre o caminho das bolas.', more: 'Completa: caminho inteiro da branca, com tabelas, e a saída das duas bolas; ótima para aprender. Parcial: só até a primeira bola ou tabela, com um risco curto na bola visada; o resto é com você. Desligada: nenhuma linha, a mira é o próprio taco. Vale igual para os dois.' },
+  call: { name: 'Cantar caçapa', tip: 'Se é preciso avisar em qual caçapa a bola vai cair.', more: 'Cantar é apontar a caçapa antes de tacar: clique nela na mesa. Se a bola cair em outra, você perde a vez. Na bola decisiva, cair na caçapa errada perde a partida.' },
+  breakRule: { name: 'Próxima saída', tip: 'Quem abre a partida seguinte do confronto.', more: 'Alternada: cada um sai uma vez. Do vencedor: quem ganhou a última sai de novo, o que favorece quem está embalado.' },
+} as const;
+export const GUIDES: [Guide, string, string][] = [
+  ['completa', 'Completa', 'Caminho inteiro, tabelas e saída das duas bolas'],
+  ['parcial', 'Parcial', 'Só até a primeira bola ou tabela'],
+  ['desligada', 'Desligada', 'Nenhuma linha: só você e o taco'],
+];
+
 export const BOTS: Record<BotLevel, string> = { iniciante: 'Iniciante', boteco: 'De boteco', clube: 'De clube', profissional: 'Profissional' };
 
 export const groupName = (m: Mode, g: Group) => (m === 'parimpar' ? (g === 'a' ? 'ímpares' : 'pares') : g === 'a' ? 'lisas' : 'listradas');
@@ -112,7 +126,7 @@ export function lastShotText(g: GameState, name: (s: Side) => string): { tone: '
     if (g.mode === 'brasileira') t += ` 7 pontos para ${rival}.`;
     else if (l.given.length) t += ` Sai a ${list(l.given)} de ${rival}.`;
     if (g.mode === 'bola9' && g.fouls[l.by] === 2) t += ' Segunda falta seguida: na terceira, perde.';
-    return { tone: 'foul', text: t };
+    return { tone: 'foul', text: t.replace('Falta de você:', 'Você cometeu falta:') };
   }
   if (l.assigned) return { tone: 'good', text: `${who} ficou com as ${groupName(g.mode, g.groups[l.by]!)}.` };
   if (l.push) return { tone: 'info', text: `${who} fez push-out.` };
@@ -127,12 +141,10 @@ export function lastShotText(g: GameState, name: (s: Side) => string): { tone: '
 }
 
 export function aimText(g: GameState, target: number | null, push: boolean): { ok: boolean; text: string } | null {
-  if (target === null) return { ok: true, text: 'Sem bola na linha' };
+  if (target === null) return null;
   const ok = push || legalTargets(g).includes(target);
-  const grp = groupOf(g.mode, target);
   if (!ok) return { ok, text: `Mirando na ${ballName(g.mode, target)}: dá falta` };
   if (g.mode === 'brasileira' && g.phase === 'play' && target !== lowest(g) && (g.stage === 'start' || g.stage === 'afterFree')) return { ok, text: `Mirando na ${ballName(g.mode, target)}: vale ${target}, castigo de 7 se errar` };
-  void grp;
   return { ok, text: `Mirando na ${ballName(g.mode, target)}` };
 }
 
