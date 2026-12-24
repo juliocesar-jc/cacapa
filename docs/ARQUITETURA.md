@@ -54,6 +54,7 @@ Usa só soma, subtração, multiplicação, divisão e raiz quadrada, que dão o
 | `src/render/aimline.ts` | o desenho: faixa de 0,6 diâmetro com bordas claras, anéis e contorno pulsante, em shaders próprios |
 | `src/game/steer.ts` | quanto a mira gira por pixel |
 | `src/game/haptics.ts` | quando o aparelho vibra |
+| `src/render/cue.ts` | o desenho do taco e a conta que põe a sola no ponto exato do efeito |
 
 Encaçapar a 1 m pede cerca de 0,2° de precisão. Por isso o arrasto é relativo e o ganho depende da velocidade: devagar, 0,02° por pixel; rápido, até 0,3°. Encostar na mesa nunca muda a mira, e o tremor ao soltar o dedo é descartado.
 
@@ -84,6 +85,17 @@ Um dos navegadores é o anfitrião: confere as jogadas e distribui o estado. Tod
 | Alguém sai de propósito | o outro vence e, se preciso, vira anfitrião |
 
 Como não há servidor, um anfitrião que altere o próprio código pode trapacear. É um jogo entre amigos.
+
+### Como o bot joga e fala
+
+| Arquivo | O que faz |
+|---|---|
+| `src/ai/bot.ts` | gera tacadas, simula cada uma com as regras reais e soma o tremor da mão, que muda por nível |
+| `src/ai/magic.ts` | ideias de tabela, branca pela tabela, combinada, massé e salto, e o reconhecimento do truque que saiu |
+| `src/ai/voices.ts` | as falas; o tipo obriga cada bot a ter resposta própria para todo assunto |
+| `src/ai/talk.ts` | entende a mensagem por palavras-chave e comenta os lances |
+
+O Baianinho repete cada finalista nove vezes com o próprio tremor e olha uma tacada à frente. Beleza conta ponto, mas só vence quando a bola cai. Em 110 partidas simuladas contra o Profissional, ganhou 82; cerca de 6 em cada 10 bolas dele caíram com truque.
 
 ### Por que um bot não trava a partida
 

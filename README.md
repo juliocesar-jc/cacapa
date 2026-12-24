@@ -13,11 +13,11 @@ Não há servidor de jogo nem cadastro: o site é só arquivos estáticos e os n
 | | |
 |---|---|
 | Jogos | Bola 8, Bola 9, Sinuca brasileira e Par ou ímpar, com faltas, castigo e caçapa cantada |
-| Mesa | física por eventos, efeito, curva, salto; o taco inclina quando a tabela ou outra bola obriga |
+| Mesa | física por eventos, efeito, curva, salto; o taco inclina quando a tabela ou outra bola obriga e encosta no ponto exato do efeito escolhido |
 | Linhas de mira | faixa translúcida, anéis nos contatos e contorno pulsando na bola visada; alcance completo, parcial ou desligado, escolhido ao criar a sala |
 | Celular | em pé ou deitado, com roda de ajuste fino, vibração (Android) e interface que some enquanto se mira |
 | Sala | até 16 pessoas, plateia, fila (vencedor fica, perdedor vai para o fim) e conversa |
-| Bot | quatro níveis, responde na conversa e entra no lugar de quem caiu |
+| Bot | cinco níveis, cada um com taco e jeito de falar próprios, até o Baianinho de Mauá, que joga de tabela, combinada, curva e salto; também entra no lugar de quem caiu |
 | Rádio | vídeos do YouTube no mesmo ponto para todos, fila compartilhada e efeito de caixa de som |
 | Quedas | pausa, volta ao mesmo lugar, troca de anfitrião e W.O. |
 
@@ -92,6 +92,10 @@ Cada envio à branch `main` publica na Vercel. O `vercel.json` define os cabeça
 - [Segurança e privacidade](SECURITY.md)
 - [Como contribuir](CONTRIBUTING.md)
 - [Avisos de terceiros](AVISOS-DE-TERCEIROS.md)
+
+## Homenagem
+
+O bot Baianinho de Mauá é uma homenagem de fã a Josué Ramalho da Silva, o Baianinho de Mauá. Ele não participou nem endossou este projeto, e as falas do bot são inventadas.
 
 ## Licença
 
