@@ -5,7 +5,7 @@
  */
 import type { BallPos, Shot } from '../physics/sim';
 import { rng, inHandArea, isFree, seesBothSides } from '../rules/common';
-import { applyShot, checkShot, geo, legalTargets, needsPocket, onFinal, other, type GameState, type Option, type ShotInput } from '../rules';
+import { applyShot, checkShot, cueFloor, geo, legalTargets, needsPocket, onFinal, other, type GameState, type Option, type ShotInput } from '../rules';
 import type { BotLevel } from '../room/state';
 
 interface Skill { angle: number; power: number; tip: number; cands: number; tune: number; safety: number; robust: number; blunder: number }
@@ -94,6 +94,12 @@ const mk = (ang: number, speed: number, a = 0, b = 0, el = 0): Shot => ({
   dx: Math.cos(ang), dy: Math.sin(ang), speed, a, b, ce: Math.cos(el), se: Math.sin(el),
 });
 
+/** Ergue o taco o mínimo para não atravessar tabela nem bola. */
+function lifted(s: GameState, h: Shot, cue: { x: number; y: number }): Shot {
+  const el = cueFloor(s, h, cue);
+  return h.se >= Math.sin(el) ? h : { ...h, ce: Math.cos(el), se: Math.sin(el) };
+}
+
 function gauss(r: () => number) {
   return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(6.283185307179586 * r());
 }
@@ -138,7 +144,7 @@ export function think(s: GameState, level: BotLevel, seed: number): BotShot {
   let best: { shot: Shot; cue: BallPos; pocket: number | null; score: number } | null = null;
 
   const base = (shot: Shot, cue: BallPos, pocket: number | null): ShotInput => ({
-    shot, cue: s.inHand ? { x: cue.x, y: cue.y } : null, pocket: wantsPocket ? pocket ?? 0 : null, safety: false, push: false,
+    shot: lifted(s, shot, cue), cue: s.inHand ? { x: cue.x, y: cue.y } : null, pocket: wantsPocket ? pocket ?? 0 : null, safety: false, push: false,
   });
   const run = (shot: Shot, cue: BallPos, pocket: number | null) => {
     const out = applyShot(s, base(shot, cue, pocket)).state;
@@ -248,7 +254,7 @@ export function simpleShot(s: GameState): ShotInput {
   const d = (b: BallPos) => hyp(b.x - cue.x, b.y - cue.y);
   const t = s.balls.filter((b) => b.id !== 0 && legal.includes(b.id)).sort((a, b) => d(a) - d(b))[0];
   const ang = t ? Math.atan2(t.y - cue.y, t.x - cue.x) : 0;
-  return { shot: mk(ang, s.phase === 'break' && s.mode !== 'brasileira' ? 7 : 2.4), cue: s.inHand ? { x: cue.x, y: cue.y } : null, pocket: needsPocket(s) ? 0 : null, safety: false, push: false };
+  return { shot: lifted(s, mk(ang, s.phase === 'break' && s.mode !== 'brasileira' ? 7 : 2.4), cue), cue: s.inHand ? { x: cue.x, y: cue.y } : null, pocket: needsPocket(s) ? 0 : null, safety: false, push: false };
 }
 
 /** Nunca lança nem devolve algo que as regras recusem: cai para a tacada de emergência. */

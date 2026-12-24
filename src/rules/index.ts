@@ -5,12 +5,13 @@
  * (sinuca brasileira) e regulamento municipal de "Par ou Ímpar". As poucas adaptações
  * necessárias para um jogo sem árbitro estão descritas no README.
  */
-import { simulate, type BallPos, type SimResult } from '../physics/sim';
+import { simulate, type BallPos, type Shot, type SimResult } from '../physics/sim';
 import { sinucaSpots } from '../physics/table';
 import {
   crossedHeadString, defaultCue, finalBall, geo, groupOf, jumpedOver, rackRows, readFacts, rng, seesBothSides,
   shuffle, spotOnLine, spotSinuca, validCue, type Facts,
 } from './common';
+import { minElevation, STEEPEST } from './cue';
 import { other, tableOf, type CallMode, type EndReason, type Foul, type GameState, type Group, type Mode, type Option, type ShotInput, type ShotReport, type Side } from './types';
 
 export * from './types';
@@ -84,7 +85,13 @@ export function needsPocket(s: GameState): boolean {
 }
 
 /** Elevação máxima do taco: onde salto é proibido, a mesa não deixa pular. */
-export const maxElevation = (m: Mode) => (m === 'parimpar' ? 0.35 : 1.2);
+/** Onde pular bola é proibido, o taco só inclina além do limite se a tabela obrigar. */
+export const maxElevation = (m: Mode, min = 0) => Math.max(m === 'parimpar' ? 0.35 : STEEPEST, min);
+/** Menor inclinação do taco para esta tacada, com a branca em `cue`. */
+export function cueFloor(s: GameState, shot: Pick<Shot, 'dx' | 'dy' | 'b'>, cue?: { x: number; y: number } | null): number {
+  const c = cue ?? s.balls.find((b) => b.id === 0);
+  return c ? minElevation(geo(s.mode), s.balls, c.x, c.y, shot.dx, shot.dy, shot.b) : 0;
+}
 
 export function checkShot(s: GameState, side: Side, i: ShotInput): string | null {
   if (s.phase === 'over') return 'partida encerrada';
@@ -95,8 +102,10 @@ export function checkShot(s: GameState, side: Side, i: ShotInput): string | null
   if (!nums.every(Number.isFinite)) return 'tacada inválida';
   if (Math.abs(h.dx * h.dx + h.dy * h.dy - 1) > 1e-6 || Math.abs(h.ce * h.ce + h.se * h.se - 1) > 1e-6) return 'tacada inválida';
   if (h.speed <= 0 || h.speed > 8.7 || h.a * h.a + h.b * h.b > 0.2605 || h.se < 0 || h.ce < 0) return 'tacada inválida';
-  if (h.se > Math.sin(maxElevation(s.mode)) + 0.01) return 'elevação não permitida';
   if (s.inHand && i.cue && !validCue(s, i.cue.x, i.cue.y)) return 'posição da branca inválida';
+  const floor = cueFloor(s, h, s.inHand ? i.cue : null);
+  if (h.se > Math.sin(maxElevation(s.mode, floor)) + 0.01) return 'elevação não permitida';
+  if (h.se < Math.sin(floor) - 0.02) return 'o taco não pode atravessar a mesa';
   if (needsPocket(s) && !i.safety && i.pocket === null) return 'cante a caçapa';
   return null;
 }

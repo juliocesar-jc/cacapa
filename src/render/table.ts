@@ -1,9 +1,7 @@
 import * as THREE from 'three';
 import type { TableGeometry } from '../physics/table';
+import { BACK, FRAME } from '../rules/cue';
 import { CLOTHS, clothTexture, woodTexture } from './textures';
-
-export const FRAME = 0.165;
-export const BACK = 0.048;
 
 /** Fura materiais nas caçapas (desenha a mesa como peças simples e recorta no shader). */
 function punch(m: THREE.Material, g: TableGeometry, grow = 0) {

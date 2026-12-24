@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOption, applyShot, applyTimeout, checkShot, geo, legalTargets, lowest, needsPocket, newGame, remaining, type GameState, type Mode, type ShotInput } from '../src/rules';
+import { applyOption, applyShot, applyTimeout, checkShot, cueFloor, geo, legalTargets, lowest, needsPocket, newGame, remaining, type GameState, type Mode, type ShotInput } from '../src/rules';
 import type { BallPos } from '../src/physics/sim';
 
 const rnd = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -22,6 +22,12 @@ const potShot = (m: Mode, id: number, extra: BallPos[] = [], o: Partial<GameStat
   return applyShot(s, mk(diag(2).dx, diag(2).dy, 1.3, x, 0, b)).state;
 };
 const far = (id: number, x = -0.9, y = 0.2): BallPos => ({ id, x, y });
+
+/** Ergue o taco o que a tabela obriga, como faz a interface. */
+const lift = (s: GameState, i: ShotInput): ShotInput => {
+  const el = cueFloor(s, i.shot, i.cue);
+  return { ...i, shot: { ...i.shot, ce: Math.cos(el), se: Math.sin(el) } };
+};
 
 describe('bola 8', () => {
   it('monta o triângulo certo', () => {
@@ -66,8 +72,9 @@ describe('bola 8', () => {
   it('exige caçapa cantada só quando deve', () => {
     const s = play('bola8', [far(0), far(8, 0, 0), far(12, 0.5, 0)], { groups: ['a', 'b'] });
     expect(needsPocket(s)).toBe(true);
-    expect(checkShot(s, 0, mk(1, 0, 1))).toMatch(/caçapa/);
-    expect(checkShot(s, 0, mk(1, 0, 1, { pocket: 1 }))).toBeNull();
+    expect(checkShot(s, 0, lift(s, mk(1, 0, 1)))).toMatch(/caçapa/);
+    expect(checkShot(s, 0, lift(s, mk(1, 0, 1, { pocket: 1 })))).toBeNull();
+    expect(checkShot(s, 0, mk(1, 0, 1, { pocket: 1 }))).toMatch(/atravessar/);
     expect(checkShot(s, 1, mk(1, 0, 1, { pocket: 1 }))).toMatch(/vez/);
     expect(checkShot(s, 0, mk(1, 0, 99, { pocket: 1 }))).toMatch(/inválida/);
   });
@@ -215,7 +222,7 @@ describe('partidas inteiras aleatórias', () => {
           const c = s.balls.find((b) => b.id === 0)!;
           const t = s.balls.find((b) => legalTargets(s).includes(b.id))!;
           const w = (r() - 0.5) * 0.05;
-          const input = mk(t.x - c.x, t.y - c.y + w, s.phase === 'break' ? 6 + r() * 2 : 1 + r() * 4, { pocket: Math.floor(r() * 6), push: s.canPush && r() < 0.5 });
+          const input = lift(s, mk(t.x - c.x, t.y - c.y + w, s.phase === 'break' ? 6 + r() * 2 : 1 + r() * 4, { pocket: Math.floor(r() * 6), push: s.canPush && r() < 0.5 }));
           expect(checkShot(s, s.turn, input)).toBeNull();
           s = applyShot(s, input).state;
           const ids = s.balls.map((b) => b.id);
