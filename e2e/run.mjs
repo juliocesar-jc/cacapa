@@ -379,7 +379,10 @@ const tests = {
     });
     ok(jumps.every(([m, tot]) => tot > 30 && m < 12), 'troca de câmera sem tranco, maior giro por quadro e total: ' + JSON.stringify(jumps));
     // De cima: mesa em pé, pinça aproxima e o zoom não sobra para a próxima tacada.
-    await p.click('.cams button'); await p.waitForTimeout(1500);
+    await p.click('.cams button');
+    // Em máquina lenta a transição demora mais: mede só com a câmera parada.
+    let seen = '';
+    await until(async () => { await p.waitForTimeout(600); const c = await p.evaluate(() => { const s = window.cacapa.ctrl.value.stage; return s.camMode + s.camera.position.toArray().map((q) => q.toFixed(3)) + s.offset.x.toFixed(0) + s.offset.y.toFixed(0); }); const same = c === seen && c.startsWith('topo'); seen = c; return same; }, 'câmera assenta', 15000);
     const box = await p.evaluate(() => { const c = window.cacapa.ctrl.value.stage, g = c.g.pockets.map((q) => c.project(q.x, q.y)); const xs = g.map((q) => q.x), ys = g.map((q) => q.y); return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys), top: Math.min(...ys), left: Math.min(...xs), right: Math.max(...xs), bottom: Math.max(...ys) }; });
     ok(box.h > box.w * 1.8 && box.h > 400, `mesa em pé com ${Math.round(box.h)} px de comprimento`);
     const hud = await p.evaluate(() => ['.score', '.top', '.cams', '.power', '.spin', '.fine'].map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [q, r.left, r.top, r.right, r.bottom]; }));
