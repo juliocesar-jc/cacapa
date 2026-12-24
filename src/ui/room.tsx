@@ -2,20 +2,23 @@ import { useSignal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import { sfx } from '../audio/sfx';
 import type { Controller } from '../game/controller';
-import { attachRadio, canCapture, captureSpeaker, detachRadio, openSpeakerWindow, radioGesture, radioStatus, realSpeaker, setRadioOn, stopRealSpeaker } from '../radio/player';
-import { parseVideos, videoTitle } from '../radio/yt';
+import { replier } from '../ai/talk';
+import { attachRadio, detachRadio } from '../radio/player';
 import { profile, saveSettings, settings, type Settings } from '../room/profile';
 import type { Session } from '../room/session';
-import { member, sideOf, type RadioOp } from '../room/state';
+import { autoLevel, member, sideOf } from '../room/state';
 import { exit } from './app';
-import { Avatar, clock, Dialog, Icon, Pick, toast, useTick } from './bits';
+import { Avatar, Dialog, Icon, Pick, toast, useTick } from './bits';
+import { Check, percent, SliderRow, tip } from './controls';
+import { HelpDialog } from './help';
 import { ProfileForm } from './home';
-import { Controls, Decision, Ending, Paused, Scoreboard, Status, useInset } from './hud';
+import { Controls, Decision, Ending, muted, Paused, Scoreboard, StalemateAsk, Status, useInset } from './hud';
 import { invite, Lobby } from './lobby';
+import { RadioDock, RadioPanel, Speaker } from './radio';
 import { BOTS, MODES, RULES } from './text';
 
 type Tab = 'mesa' | 'chat' | 'radio';
-type Modal = 'ajustes' | 'regras' | 'sair' | null;
+type Modal = 'ajustes' | 'regras' | 'ajuda' | 'sair' | 'desistir' | 'impasse' | null;
 
 export function Room({ s, c }: { s: Session; c: Controller }) {
   const tab = useSignal<Tab | null>(null);
@@ -32,33 +35,58 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
 
   const chat = st?.chat ?? [];
   const lastChat = chat.filter((m) => !m.sys).at(-1);
-  const unread = tab.value === 'chat' ? 0 : chat.filter((m) => !m.sys && m.at > seen.value && m.by !== s.id).length;
-  useEffect(() => { if (lastChat && lastChat.by !== s.id && s.now() - lastChat.at < 5000) sfx.ui('msg'); }, [lastChat?.id]);
+  const unread = tab.value === 'chat' ? 0 : chat.filter((m) => !m.sys && !muted.value.has(m.by) && m.at > seen.value && m.by !== s.id).length;
+  useEffect(() => { if (lastChat && lastChat.by !== s.id && !muted.value.has(lastChat.by) && s.now() - lastChat.at < 5000) sfx.ui('msg'); }, [lastChat?.id]);
   useEffect(() => { if (tab.value === 'chat' && lastChat) seen.value = lastChat.at; }, [tab.value, lastChat?.id]);
   useEffect(() => { if (!seen.value && st) seen.value = s.now(); }, [!!st]);
 
   const board = st ? st.queue.map((q, i) => `${i + 1}. ${member(st, q)?.nick ?? ''}`).join('|') : '';
   useEffect(() => { c.stage.setBoard('Linha de fora', board ? board.split('|') : []); }, [board, c]);
 
+  // "?" abre a ajuda; Esc fecha o painel; depois de um clique, o foco sai do botão para o teclado voltar ao jogo.
+  useEffect(() => {
+    const typing = (e: Event) => /^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '');
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && tab.value && !document.querySelector('dialog[open]')) tab.value = null;
+      if (e.key === '?' && !typing(e) && !document.querySelector('dialog[open]')) modal.value = 'ajuda';
+    };
+    const free = (e: PointerEvent) => { if (e.isPrimary) setTimeout(() => { const a = document.activeElement as HTMLElement | null; if (a?.matches('.room > :not(.drawer, .lobby) :is(button, [role=slider])') && !a.matches(':focus-visible')) a.blur(); }); };
+    addEventListener('keydown', key);
+    addEventListener('pointerup', free);
+    return () => { removeEventListener('keydown', key); removeEventListener('pointerup', free); };
+  }, []);
+  // Tela pequena: uma decisão ou queda não pode ficar atrás do painel.
+  const game = c.view.value?.game;
+  const urgent = !!st && st.phase === 'playing' && ((game?.pending && game.pending.who === c.mySide) || st.match?.pausedAt != null || (st.match?.stalemate.some(Boolean) && sideOf(st, s.id) !== null));
+  useEffect(() => { if (urgent && innerWidth <= 820) tab.value = null; }, [!!urgent]);
+
   const open = (t: Tab) => { tab.value = tab.value === t ? null : t; };
   const inMatch = !!st && sideOf(st, s.id) !== null && (st.phase === 'playing' || st.phase === 'frameEnd');
+  const mySide = st ? sideOf(st, s.id) : null;
+  const rival = st?.match && mySide !== null ? member(st, st.match.players[mySide ? 0 : 1]) : undefined;
+  const rivalBot = !!autoLevel(rival);
   const alone = st && s.online.value && s.relays.value === 0 && Object.values(s.links.value).every((l) => !l.direct);
 
   return (
     <div class={`room${tab.value ? ' with-drawer' : ''}`}>
-      {st && playing && <><Scoreboard s={s} c={c} /><Status s={s} c={c} /><Controls s={s} c={c} /><Decision s={s} c={c} /><Paused s={s} c={c} /><Ending s={s} c={c} /></>}
-      {st && !playing && <Lobby s={s} />}
+      {st && playing && <><Scoreboard s={s} c={c} /><Status s={s} c={c} /><Controls s={s} c={c} /><Decision s={s} c={c} /><StalemateAsk s={s} c={c} /><Paused s={s} c={c} /><Ending s={s} c={c} /></>}
+      {st && !playing && <Lobby s={s} onRules={() => { modal.value = 'regras'; }} />}
       {!st && <Waiting s={s} />}
       {alone && <p class="netbar" role="status">Sem conexão. Tentando voltar para a sala.</p>}
 
       <nav class="top" aria-label="Menu">
-        <button class="invite" onClick={() => void invite(s)}><Icon n="link" /><span>Convidar</span></button>
-        <button aria-pressed={tab.value === 'mesa'} onClick={() => open('mesa')} title="Quem está na mesa e fila"><Icon n="people" /><span class="count">{st?.members.filter((m) => m.online && !m.bot).length ?? 0}</span></button>
-        <button aria-pressed={tab.value === 'chat'} onClick={() => open('chat')} title="Conversa"><Icon n="chat" />{unread > 0 && <span class="count new">{unread}</span>}</button>
-        <button aria-pressed={tab.value === 'radio'} onClick={() => open('radio')} title="Rádio"><Icon n="radio" /></button>
-        <button onClick={() => { modal.value = 'regras'; }} title="Regras"><Icon n="book" /></button>
-        <button onClick={() => { modal.value = 'ajustes'; }} title="Ajustes"><Icon n="gear" /></button>
-        <button onClick={() => { if (inMatch) modal.value = 'sair'; else exit(); }} title="Sair da mesa"><Icon n="exit" /></button>
+        {st && playing && <button class="invite" onClick={() => void invite(s)} {...tip('Copia o link desta mesa')}><Icon n="link" /><span>Convidar</span></button>}
+        {st && (
+          <>
+            <button aria-label="Mesa e fila" aria-pressed={tab.value === 'mesa'} onClick={() => open('mesa')} {...tip('Quem está na mesa e na fila')}><Icon n="people" /><span class="count">{st.members.filter((m) => m.online && !m.bot).length}</span></button>
+            <button aria-label="Conversa" aria-pressed={tab.value === 'chat'} onClick={() => open('chat')} {...tip('Conversa')}><Icon n="chat" />{unread > 0 && <span class="count new">{unread}</span>}</button>
+            <button aria-label="Rádio" aria-pressed={tab.value === 'radio'} onClick={() => open('radio')} {...tip('Rádio')}><Icon n="radio" /></button>
+            <button aria-label="Regras" onClick={() => { modal.value = 'regras'; }} {...tip('Regras deste jogo')}><Icon n="book" /></button>
+          </>
+        )}
+        <button aria-label="Como jogar" onClick={() => { modal.value = 'ajuda'; }} {...tip('Comandos e como jogar', '?')}><Icon n="help" /></button>
+        <button aria-label="Ajustes" onClick={() => { modal.value = 'ajustes'; }} {...tip('Ajustes')}><Icon n="gear" /></button>
+        <button aria-label="Sair da mesa" onClick={() => { if (inMatch) modal.value = 'sair'; else exit(); }} {...tip('Sair da mesa')}><Icon n="exit" /></button>
       </nav>
 
       <RadioDock s={s} yt={yt} onOpen={() => open('radio')} open={tab.value === 'radio'} />
@@ -70,7 +98,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
             {(['mesa', 'chat', 'radio'] as Tab[]).map((t) => <button key={t} role="tab" aria-selected={tab.value === t} onClick={() => { tab.value = t; }}>{{ mesa: 'Mesa', chat: 'Conversa', radio: 'Rádio' }[t]}</button>)}
             <button class="icon" aria-label="Fechar painel" onClick={() => { tab.value = null; }}><Icon n="x" /></button>
           </div>
-          {tab.value === 'mesa' && <People s={s} />}
+          {tab.value === 'mesa' && <People s={s} ask={(m) => { modal.value = m; }} />}
           {tab.value === 'chat' && <Chat s={s} />}
           {tab.value === 'radio' && <RadioPanel s={s} />}
         </aside>
@@ -80,11 +108,27 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
       {modal.value === 'regras' && st && (
         <Dialog wide title={`Regras: ${MODES[st.config.mode].name}`} onClose={() => { modal.value = null; }}>
           <ol class="rules">{RULES[st.config.mode].map((r) => <li key={r}>{r}</li>)}</ol>
-          <h3>Comandos</h3>
-          <dl class="keys">
-            <dt>Arrastar</dt><dd>gira a mira (Shift deixa mais lento)</dd><dt>Clicar</dt><dd>mira na bola ou no ponto</dd><dt>← →</dt><dd>ajuste da mira</dd>
-            <dt>Espaço</dt><dd>segure para carregar a força, solte para tacar, Esc cancela</dd><dt>W A S D</dt><dd>efeito na branca</dd><dt>Q E</dt><dd>baixa e levanta o taco (massé e salto)</dd><dt>1 2 3</dt><dd>câmeras</dd><dt>Roda</dt><dd>aproxima e afasta</dd>
-          </dl>
+          <button class="link" onClick={() => { modal.value = 'ajuda'; }}><Icon n="keys" size={16} />Ver os comandos</button>
+        </Dialog>
+      )}
+      {modal.value === 'ajuda' && <HelpDialog onClose={() => { modal.value = null; }} />}
+      {modal.value === 'impasse' && st?.match && inMatch && (
+        <Dialog title="Remontar a mesa?" onClose={() => { modal.value = null; }}>
+          <p>As bolas voltam ao início e <b>o progresso desta partida se perde</b>, para os dois. A mesma pessoa dá a saída.</p>
+          <p>{rivalBot ? 'O bot aceita na hora.' : `Só acontece se ${rival?.nick ?? 'o adversário'} aceitar.`} Use quando ninguém consegue avançar sem se prejudicar.</p>
+          <div class="choices">
+            <button class="primary" autoFocus onClick={() => { modal.value = null; }}><strong>Continuar jogando</strong></button>
+            <button class="danger" onClick={() => { modal.value = null; s.dispatch({ t: 'stalemate', on: true }); }}><strong>{rivalBot ? 'Remontar agora' : 'Propor impasse'}</strong></button>
+          </div>
+        </Dialog>
+      )}
+      {modal.value === 'desistir' && inMatch && (
+        <Dialog title="Desistir da partida?" onClose={() => { modal.value = null; }}>
+          <p>{rival?.nick ?? 'O adversário'} vence na hora. Você continua na sala e pode pedir revanche.</p>
+          <div class="choices">
+            <button class="primary" autoFocus onClick={() => { modal.value = null; }}><strong>Continuar jogando</strong></button>
+            <button class="danger" onClick={() => { modal.value = null; s.dispatch({ t: 'concede' }); }}><strong>Desistir</strong></button>
+          </div>
         </Dialog>
       )}
       {modal.value === 'sair' && (
@@ -118,7 +162,7 @@ function Waiting({ s }: { s: Session }) {
   );
 }
 
-function People({ s }: { s: Session }) {
+function People({ s, ask }: { s: Session; ask: (m: 'impasse' | 'desistir') => void }) {
   const st = s.state.value!;
   const inQueue = st.queue.includes(s.id), seated = st.seats.includes(s.id);
   const m = st.match, side = sideOf(st, s.id);
@@ -145,136 +189,48 @@ function People({ s }: { s: Session }) {
       {watchers.length > 0 && <><h3>Assistindo</h3><ul class="people">{watchers.map((q) => row(q.id, 'Assistindo'))}</ul></>}
       {m && side !== null && st.phase === 'playing' && (
         <div class="match-actions">
-          <button onClick={() => s.dispatch({ t: 'stalemate', on: !m.stalemate[side] })}>{m.stalemate[side] ? 'Retirar proposta de impasse' : m.stalemate[side ? 0 : 1] ? 'Aceitar impasse e remontar' : 'Propor impasse'}</button>
-          <button class="danger" onClick={() => s.dispatch({ t: 'concede' })}>Desistir</button>
+          {m.stalemate[side]
+            ? <button onClick={() => s.dispatch({ t: 'stalemate', on: false })}>Retirar proposta de impasse</button>
+            : <button onClick={() => ask('impasse')} {...tip('Quando a mesa travou e ninguém avança')}>Propor impasse</button>}
+          <button class="danger" onClick={() => ask('desistir')}><Icon n="flag" size={16} />Desistir</button>
         </div>
       )}
-      {m?.stalemate.some(Boolean) && <p class="hint">Impasse proposto: se os dois aceitarem, as bolas são remontadas e a mesma pessoa dá a saída.</p>}
+      {m && side !== null && m.stalemate[side] && <p class="hint">Esperando resposta à sua proposta de impasse.</p>}
     </div>
   );
 }
 
 function Chat({ s }: { s: Session }) {
+  useTick(1000);
   const text = useSignal('');
-  const end = useRef<HTMLDivElement>(null);
-  const chat = s.state.value!.chat;
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [chat.length]);
+  const end = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
+  const st = s.state.value!, quiet = muted.value;
+  const chat = st.chat.filter((m) => !quiet.has(m.by));
+  const last = st.chat.at(-1);
+  const typing = last && s.now() - last.at < 4500 ? replier(st, last) : null;
+  const hasBot = st.members.some((m) => m.bot);
+  useEffect(() => { if (matchMedia('(pointer: fine)').matches) input.current?.focus(); }, []);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [last?.id, !!typing]);
   return (
     <div class="pane chat">
       <div class="log" aria-live="polite">
-        {chat.length === 0 && <p class="hint">Diga oi para a mesa.</p>}
+        {chat.length === 0 && <p class="hint">{hasBot ? 'Fale com o bot: ele responde, dá dicas e cai em provocação.' : 'Diga oi para a mesa.'}</p>}
         {chat.map((m) => m.sys ? <p key={m.id} class="sys">{m.text}</p> : <p key={m.id}><b style={{ color: `hsl(${m.hue} 70% 72%)` }}>{m.nick}</b> {m.text}</p>)}
+        {typing && !quiet.has(typing.id) && <p class="sys typing">{typing.nick} está digitando<i /><i /><i /></p>}
         <div ref={end} />
       </div>
       <form onSubmit={(e) => { e.preventDefault(); if (text.value.trim()) s.dispatch({ t: 'chat', text: text.value }); text.value = ''; }}>
-        <input value={text.value} maxLength={240} placeholder="Mensagem" aria-label="Mensagem" onInput={(e) => { text.value = e.currentTarget.value; }} /><button type="submit">Enviar</button>
+        <input ref={input} value={text.value} maxLength={240} placeholder="Mensagem" aria-label="Mensagem" autoComplete="off" onInput={(e) => { text.value = e.currentTarget.value; }} /><button type="submit">Enviar</button>
       </form>
+      {hasBot && s.isHost && <Check checked={st.config.botTalk} onChange={(on) => s.dispatch({ t: 'config', patch: { botTalk: on } })}>O bot conversa</Check>}
     </div>
   );
 }
 
 function Bubbles({ s }: { s: Session }) {
   useTick(1000);
-  const chat = s.state.value?.chat.filter((m) => !m.sys && s.now() - m.at < 7000).slice(-3) ?? [];
+  const chat = s.state.value?.chat.filter((m) => !m.sys && !muted.value.has(m.by) && s.now() - m.at < 7000).slice(-3) ?? [];
   return <div class="bubbles" aria-hidden="true">{chat.map((m) => <p key={m.id}><b style={{ color: `hsl(${m.hue} 70% 72%)` }}>{m.nick}</b> {m.text}</p>)}</div>;
-}
-
-/* ------------------------------------------------------------------ rádio */
-
-function RadioDock({ s, yt, onOpen, open }: { s: Session; yt: { current: HTMLDivElement | null }; onOpen: () => void; open: boolean }) {
-  const r = s.state.value?.radio, cur = r?.current;
-  const st = radioStatus.value, on = settings.value.radioOn;
-  const op = (o: RadioOp) => s.dispatch({ t: 'radio', op: o });
-  return (
-    <section class={`dock${cur && on ? '' : ' idle'}${open ? ' big' : ''}`} aria-label="Rádio">
-      <div class="video" ref={yt} hidden={!cur || !on || realSpeaker.value !== 'off'} />
-      <button class="title" onClick={onOpen} title="Abrir rádio">
-        {!on ? 'Rádio desligada para você' : cur ? <><strong>{cur.title || 'Carregando vídeo'}</strong><small>{r!.pausedAt !== null ? 'Pausada' : `Pedido de ${cur.by}`}</small></> : <><Icon n="radio" /> Colocar música</>}
-      </button>
-      {cur && on && (st === 'blocked' ? <button class="primary" onClick={radioGesture}><Icon n="sound" /> Ativar som</button> : (
-        <>
-          <button class="icon" aria-label={r!.pausedAt !== null ? 'Tocar' : 'Pausar'} onClick={() => op({ o: 'pause', on: r!.pausedAt === null })}><Icon n={r!.pausedAt !== null ? 'play' : 'pause'} /></button>
-          <button class="icon" aria-label="Próxima" onClick={() => op({ o: 'skip', id: cur.id })}><Icon n="next" /></button>
-        </>
-      ))}
-    </section>
-  );
-}
-
-function RadioPanel({ s }: { s: Session }) {
-  useTick(1000);
-  const st = s.state.value!, r = st.radio, cur = r.current;
-  const text = useSignal('');
-  const busy = useSignal(false);
-  const op = (o: RadioOp) => s.dispatch({ t: 'radio', op: o });
-  const locked = st.config.radio === 'anfitriao' && !s.isHost;
-  const add = async (e: Event) => {
-    e.preventDefault();
-    const t = text.value.trim();
-    if (!t || busy.value) return;
-    const ids = parseVideos(t);
-    if (!ids.length) {
-      if (/^https?:|youtu/.test(t)) toast('Esse link não é de um vídeo do YouTube.', 'foul');
-      else window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(t)}`, '_blank', 'noopener');
-      return;
-    }
-    busy.value = true;
-    text.value = '';
-    radioGesture();
-    for (const vid of ids.slice(0, 20)) op({ o: 'add', vid, title: await videoTitle(vid) });
-    busy.value = false;
-  };
-  const isLink = parseVideos(text.value).length > 0;
-  const pos = cur ? Math.max(0, ((r.pausedAt ?? s.now()) - r.startedAt) / 1000) : 0;
-  return (
-    <div class="pane radio">
-      <form onSubmit={(e) => void add(e)}>
-        <input value={text.value} placeholder="Cole um link do YouTube" aria-label="Link do YouTube ou busca" onInput={(e) => { text.value = e.currentTarget.value; }} />
-        <button type="submit" class="primary" disabled={!text.value.trim() || busy.value}>{!text.value.trim() || isLink ? 'Pôr na fila' : 'Buscar'}</button>
-      </form>
-      {text.value.trim() && !isLink && <p class="hint">Buscar abre o YouTube em outra aba. Copie o link do vídeo e cole aqui.</p>}
-      {cur && (
-        <div class="now">
-          <strong>{cur.title || 'Carregando vídeo'}</strong>
-          <input type="range" min={0} max={cur.dur || 1} step={1} value={Math.min(pos, cur.dur || 1)} disabled={!cur.dur || locked} aria-label="Posição" onChange={(e) => op({ o: 'seek', id: cur.id, pos: Number(e.currentTarget.value) })} />
-          <small>{clock(pos * 1000)}{cur.dur ? ` de ${clock(cur.dur * 1000)}` : ''}</small>
-        </div>
-      )}
-      <h3>A seguir</h3>
-      {r.queue.length ? (
-        <ol class="queue">
-          {r.queue.map((q, i) => (
-            <li key={q.id}>
-              <img src={`https://i.ytimg.com/vi/${q.vid}/default.jpg`} alt="" loading="lazy" />
-              <div><strong>{q.title || q.vid}</strong><small>{q.by}</small></div>
-              {!locked && <><button class="icon" aria-label="Subir na fila" disabled={i === 0} onClick={() => op({ o: 'move', id: q.id, to: i - 1 })}><Icon n="up" size={16} /></button><button class="icon" aria-label="Tirar da fila" onClick={() => op({ o: 'remove', id: q.id })}><Icon n="x" size={16} /></button></>}
-            </li>
-          ))}
-        </ol>
-      ) : <p class="hint">Fila vazia. Todo mundo da sala ouve a mesma música, no mesmo ponto.</p>}
-      <h3>Som</h3>
-      <label class="slider">Volume<input type="range" min={0} max={1} step={0.01} value={settings.value.music} onInput={(e) => saveSettings({ music: Number(e.currentTarget.value) })} /></label>
-      <Speaker />
-      {s.isHost && <label class="check"><input type="checkbox" checked={st.config.radio === 'anfitriao'} onChange={(e) => s.dispatch({ t: 'config', patch: { radio: e.currentTarget.checked ? 'anfitriao' : 'todos' } })} />Só eu controlo a fila (todos podem pedir)</label>}
-    </div>
-  );
-}
-
-function Speaker() {
-  const v = settings.value, real = realSpeaker.value;
-  return (
-    <div class="speaker">
-      <label class="check"><input type="checkbox" checked={v.radioOn} onChange={(e) => setRadioOn(e.currentTarget.checked)} />Ouvir a rádio</label>
-      <label class="check"><input type="checkbox" checked={v.speaker} onChange={(e) => { saveSettings({ speaker: e.currentTarget.checked }); if (!e.currentTarget.checked && real !== 'off') stopRealSpeaker(); }} />Efeito de caixa de som</label>
-      {v.speaker && v.radioOn && canCapture && (
-        <div class="real">
-          {real === 'off' && <><p class="hint">Quer o som passando mesmo pela caixa, com eco do salão? O vídeo vai para uma janelinha e o jogo capta o áudio dela.</p><button onClick={() => { if (!openSpeakerWindow()) toast('O navegador bloqueou a janela. Libere pop-ups para este site.', 'foul'); }}>Usar caixa de som real</button></>}
-          {real === 'window' && <><p class="hint">Agora escolha a guia <b>Caçapa Rádio</b> e deixe marcado o compartilhamento de áudio.</p><button class="primary" onClick={async () => { const e = await captureSpeaker(); if (e) toast(e, 'foul', 6000); }}>Ligar na caixa</button><button onClick={stopRealSpeaker}>Cancelar</button></>}
-          {real === 'on' && <><p class="hint">Caixa de som real ligada.</p><button onClick={stopRealSpeaker}>Desligar</button></>}
-        </div>
-      )}
-    </div>
-  );
 }
 
 /* ---------------------------------------------------------------- ajustes */
@@ -289,17 +245,17 @@ function SettingsDialog({ s, onClose }: { s: Session; onClose: () => void }) {
     <Dialog title="Ajustes" onClose={() => { done(); onClose(); }}>
       <ProfileForm onChange={done} />
       <h3>Som</h3>
-      <label class="slider">Bolas e avisos<input type="range" min={0} max={1} step={0.01} value={v.sfx} onInput={(e) => saveSettings({ sfx: Number(e.currentTarget.value) })} /></label>
-      <label class="slider">Rádio<input type="range" min={0} max={1} step={0.01} value={v.music} onInput={(e) => saveSettings({ music: Number(e.currentTarget.value) })} /></label>
+      <SliderRow label="Volume das bolas e avisos" value={v.sfx} min={0} max={1} step={0.01} format={percent} onInput={(sfx) => saveSettings({ sfx })}>Bolas e avisos</SliderRow>
+      <SliderRow label="Volume da rádio" value={v.music} min={0} max={1} step={0.01} format={percent} onInput={(music) => saveSettings({ music })}>Rádio</SliderRow>
       <Speaker />
       <h3>Mesa</h3>
       <dl class="opts">
         <dt>Cor do pano</dt><dd><Pick<Settings['cloth']> label="Pano" value={v.cloth} options={[['verde', 'Verde'], ['azul', 'Azul'], ['vinho', 'Vinho']]} onPick={(cloth) => saveSettings({ cloth })} /></dd>
-        <dt>Câmera na tacada</dt><dd><Pick<Settings['shotCam']> label="Câmera" value={v.shotCam} options={[['segue', 'Abre'], ['topo', 'De cima'], ['fica', 'Parada']]} onPick={(shotCam) => saveSettings({ shotCam })} /></dd>
+        <dt>Câmera na tacada</dt><dd><Pick<Settings['shotCam']> label="Câmera" value={v.shotCam} options={[['segue', 'Acompanha', 'Afasta para ver a jogada'], ['topo', 'De cima', 'Vai para a vista de cima'], ['fica', 'Parada', 'Não muda ao tacar']]} onPick={(shotCam) => saveSettings({ shotCam })} /></dd>
         <dt>Qualidade</dt><dd><Pick<Settings['quality']> label="Qualidade" value={v.quality} options={[['auto', 'Auto'], ['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta']]} onPick={(quality) => saveSettings({ quality })} /></dd>
       </dl>
-      <label class="slider">Sensibilidade da mira<input type="range" min={0.3} max={2} step={0.05} value={v.sensitivity} onInput={(e) => saveSettings({ sensitivity: Number(e.currentTarget.value) })} /></label>
-      <label class="check"><input type="checkbox" checked={v.hints} onChange={(e) => saveSettings({ hints: e.currentTarget.checked })} />Mostrar dicas</label>
+      <SliderRow label="Sensibilidade da mira" value={v.sensitivity} min={0.3} max={2} step={0.05} format={percent} onInput={(sensitivity) => saveSettings({ sensitivity })}>Sensibilidade da mira</SliderRow>
+      <Check checked={v.hints} onChange={(hints) => saveSettings({ hints })}>Mostrar dicas na mesa</Check>
     </Dialog>
   );
 }

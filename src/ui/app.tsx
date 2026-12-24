@@ -4,10 +4,12 @@ import { setSfxVolume, unlock } from '../audio/sfx';
 import { Controller } from '../game/controller';
 import { radioLevel, radioPosition, radioStatus, attachRadio, detachRadio, radioGesture } from '../radio/player';
 import { identity, profile, settings } from '../room/profile';
+import type { BotLevel } from '../room/state';
 import { cleanCode, makeCode, Session } from '../room/session';
 import { Home } from './home';
 import { Room } from './room';
 import { toast, toasts } from './bits';
+import { TipLayer } from './controls';
 
 export const session = signal<Session | null>(null);
 export const ctrl = signal<Controller | null>(null);
@@ -26,7 +28,7 @@ export const inviteUrl = (code: string) => `${location.origin}${location.pathnam
 const idle = { state: signal(null), id: '', aim: null, now: () => Date.now(), shotPending: false, sendAim() {}, shoot: () => null, onError() {} } as unknown as Session;
 
 let entering = false;
-export async function enter(code: string, o: { creator: boolean; online: boolean }) {
+export async function enter(code: string, o: { creator: boolean; online: boolean; bot?: BotLevel }) {
   if (entering || session.value) return;
   entering = true;
   try {
@@ -36,6 +38,8 @@ export async function enter(code: string, o: { creator: boolean; online: boolean
     s.photos.value = { [id]: profile.value.avatar };
     try { sessionStorage.setItem('cacapa.dentro', JSON.stringify({ code, online: o.online })); } catch { /* modo privado */ }
     history.replaceState(null, '', o.online ? `#/m/${code}` : '#/');
+    // Contra o bot: ele já entra sentado, é só começar.
+    if (o.bot && s.isHost) s.dispatch({ t: 'bot', seat: 1, level: o.bot });
     session.value = s;
     ctrl.value?.setSession(s);
   } finally { entering = false; }
@@ -98,6 +102,7 @@ export function App() {
       {failed.value ? (
         <main class="home"><h1>Caçapa</h1><p class="lead">Este navegador não abriu o WebGL, necessário para a mesa 3D. Ative a aceleração de hardware ou tente outro navegador.</p></main>
       ) : s && ctrl.value ? <Room key={s.code} s={s} c={ctrl.value} /> : <Home />}
+      <TipLayer />
       <div class="toasts" role="status" aria-live="polite">
         {toasts.value.map((t) => <p key={t.id} class={t.tone}>{t.text}</p>)}
       </div>

@@ -3,6 +3,7 @@ import { profile, saveProfile, shrinkPhoto } from '../room/profile';
 import { cleanCode } from '../room/session';
 import { enter, invited, makeCode } from './app';
 import { Avatar, Icon, toast } from './bits';
+import { tip } from './controls';
 
 export function ProfileForm({ onChange }: { onChange?: () => void }) {
   const p = profile.value;
@@ -13,7 +14,7 @@ export function ProfileForm({ onChange }: { onChange?: () => void }) {
   };
   return (
     <div class="profile">
-      <label class="photo" title="Escolher foto">
+      <label class="photo" {...tip('Escolher foto')}>
         <Avatar photo={p.avatar} nick={p.nick || '?'} hue={p.hue} size={56} />
         <span class="badge"><Icon n="plus" size={14} /></span>
         <input type="file" accept="image/*" onChange={pick} aria-label="Escolher foto" />
@@ -54,7 +55,7 @@ export function Home() {
         <>
           <div class="actions">
             <button class="primary big" onClick={go(() => void enter(makeCode(), { creator: true, online: true }))}>Jogar com amigos</button>
-            <button class="big" onClick={go(() => void enter(makeCode(), { creator: true, online: false }))}>Jogar contra o bot</button>
+            <button class="big" onClick={go(() => void enter(makeCode(), { creator: true, online: false, bot: 'boteco' }))}>Jogar contra o bot</button>
           </div>
           <form class="join" onSubmit={(e) => { e.preventDefault(); const c = cleanCode((code.value.split('/m/')[1] ?? code.value)); if (c.length < 4) return toast('Cole o link ou o código da mesa.', 'foul'); go(() => void enter(c, { creator: false, online: true }))(); }}>
             <label for="code">Recebeu um código?</label>

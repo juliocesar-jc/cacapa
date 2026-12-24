@@ -1,16 +1,48 @@
-import { useSignal } from '@preact/signals';
+import { signal, useSignal, type Signal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import type { Controller } from '../game/controller';
-import { finalBall, lowest, maxElevation, needsPocket, onFinal, remaining, type GameState, type Side } from '../rules';
+import { finalBall, lowest, needsPocket, onFinal, remaining, type GameState, type Side } from '../rules';
 import type { Session } from '../room/session';
-import { autoLevel, CLAIM_AFTER, member } from '../room/state';
+import { autoLevel, AUTO_WO, CLAIM_AFTER, member } from '../room/state';
 import { settings } from '../room/profile';
 import { Avatar, Ball, clock, Icon, useTick } from './bits';
-import { aimText, DECISIONS, groupName, handText, lastShotText, objective, optionText, REASONS } from './text';
+import { tip } from './controls';
+import { FineAim, PowerBar, SpinControl } from './shot';
+import { aimText, BOTS, DECISIONS, groupName, handText, lastShotText, objective, optionText, REASONS } from './text';
 
 const nickOf = (s: Session, id?: string) => member(s.state.value!, id ?? null)?.nick ?? 'Jogador';
 
-function Plate({ s, c, k }: { s: Session; c: Controller; k: Side }) {
+/** Silenciados só para mim, nesta aba. */
+export const muted = signal<ReadonlySet<string>>(new Set());
+
+const secs = (ms: number) => (ms > 0 ? `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0).replace('.', ',')} s` : 'sem dados');
+
+/** Ficha do jogador: abre embaixo do próprio cartão, sem parar o jogo. */
+function PlayerInfo({ s, c, k }: { s: Session; c: Controller; k: Side }) {
+  const v = c.view.value!, st = s.state.value!, id = v.players[k], m = member(st, id);
+  const x = st.match?.stats[k];
+  const link = s.links.value[id];
+  const quiet = muted.value.has(id);
+  const level = autoLevel(m);
+  const net = !m ? 'Saiu da sala' : m.bot ? `Bot ${BOTS[m.bot].toLowerCase()}` : id === s.id ? 'Você' : !m.online ? (level ? 'Caiu, o bot está jogando' : 'Sem conexão') : !link ? 'Conectando' : link.direct ? `Conexão direta${link.rtt ? `, ${Math.round(link.rtt)} ms` : ''}` : 'Conexão pela reserva, mais lenta';
+  return (
+    <section class={`ficha p${k}`} id={`ficha-${k}`} aria-label={`Sobre ${m?.nick ?? 'o jogador'}`}>
+      <p class="info-net">{link && m?.online && <i class={`net ${link.direct ? 'ok' : 'relay'}`} />}{net}{id === st.host ? ', abriu a mesa' : ''}</p>
+      {x && (
+        <dl class="stats">
+          <div><dt>Encaçapadas</dt><dd>{x.potted}</dd></div>
+          <div><dt>Maior sequência</dt><dd>{x.best}</dd></div>
+          <div><dt>Faltas</dt><dd>{x.fouls}</dd></div>
+          <div><dt>Tempo médio</dt><dd>{secs(x.shots ? x.time / x.shots : 0)}</dd></div>
+          <div><dt>Vitórias na mesa</dt><dd>{m?.won ?? 0} de {m?.played ?? 0}</dd></div>
+        </dl>
+      )}
+      {id !== s.id && m && <button class="link" onClick={() => { const n = new Set(muted.value); if (quiet) n.delete(id); else n.add(id); muted.value = n; }}><Icon n={quiet ? 'sound' : 'mute'} size={16} />{quiet ? 'Voltar a ver as mensagens' : 'Silenciar na conversa'}</button>}
+    </section>
+  );
+}
+
+function Plate({ s, c, k, open }: { s: Session; c: Controller; k: Side; open: Signal<Side | null> }) {
   const v = c.view.value!, st = s.state.value!, g = v.game;
   const id = v.players[k], m = member(st, id);
   const on = g.phase !== 'over' && (g.pending ? g.pending.who === k : g.turn === k);
@@ -19,22 +51,23 @@ function Plate({ s, c, k }: { s: Session; c: Controller; k: Side }) {
   const f = finalBall(g.mode);
   const balls = grp ? [...remaining(g, grp).sort((a, b) => a - b)] : [];
   const link = s.links.value[id];
+  const shown = open.value === k;
   return (
-    <div class={`plate p${k}${on ? ' on' : ''}`}>
-      <Avatar photo={s.photos.value[id]} nick={m?.nick ?? '?'} hue={m?.hue ?? 0} size={42} off={m ? !m.online : true} />
-      <div class="who">
+    <button class={`plate p${k}${on ? ' on' : ''}`} aria-expanded={shown} aria-controls={`ficha-${k}`} onClick={() => { open.value = shown ? null : k; }} {...(shown ? {} : tip('Ver detalhes do jogador'))}>
+      <span class="face-wrap"><Avatar photo={s.photos.value[id]} nick={m?.nick ?? '?'} hue={m?.hue ?? 0} size={42} off={m ? !m.online : true} />{link && id !== s.id && <i class={`net ${link.direct ? 'ok' : 'relay'}`} />}</span>
+      <span class="who">
         <strong>{m?.nick ?? 'Saiu'}{id === s.id && <em> (você)</em>}</strong>
-        <div class="balls">
-          {g.mode === 'brasileira' ? <span class="note">{on && g.run > 0 ? `Tacada de ${g.run}` : g.fouls[k] > 0 ? 'Vem de falta' : ' '}</span>
-            : g.mode === 'bola9' ? <span class="note">{g.fouls[k] ? `${g.fouls[k]} ${g.fouls[k] === 1 ? 'falta' : 'faltas seguidas'}` : ' '}</span>
-              : grp ? <>{balls.map((b) => <Ball key={b} id={b} mode={g.mode} hit={down.includes(b)} />)}{onFinal(g, k) && <Ball id={f} mode={g.mode} hit={down.includes(f)} />}<span class="sr">{groupName(g.mode, grp)}</span></>
-                : <span class="note">Mesa aberta</span>}
-        </div>
-      </div>
+        <span class="balls">
+          {autoLevel(m) && !m?.bot ? <span class="sub">bot jogando</span>
+            : g.mode === 'brasileira' ? <span class="note">{on && g.run > 0 ? `Tacada de ${g.run}` : g.fouls[k] > 0 ? 'Vem de falta' : '\u00a0'}</span>
+              : g.mode === 'bola9' ? <span class="note">{g.fouls[k] ? `${g.fouls[k]} ${g.fouls[k] === 1 ? 'falta' : 'faltas seguidas'}` : '\u00a0'}</span>
+                : grp ? <>{balls.map((b) => <Ball key={b} id={b} mode={g.mode} hit={down.includes(b)} />)}{onFinal(g, k) && <Ball id={f} mode={g.mode} hit={down.includes(f)} />}<span class="sr">{groupName(g.mode, grp)}</span></>
+                  : <span class="note">Mesa aberta</span>}
+        </span>
+      </span>
       {g.mode === 'brasileira' && <b class="points" aria-label="pontos">{g.score[k]}</b>}
-      {link && id !== s.id && <i class={`net ${link.direct ? 'ok' : 'relay'}`} title={link.direct ? `Conexão direta${link.rtt ? `, ${Math.round(link.rtt)} ms` : ''}` : 'Conexão pelo ponto de encontro (mais lenta)'} />}
-      {autoLevel(m) && !m?.bot && <i class="sub">bot jogando</i>}
-    </div>
+      <span class="more-mark"><Icon n="down" size={14} /></span>
+    </button>
   );
 }
 
@@ -53,16 +86,27 @@ export function Scoreboard({ s, c }: { s: Session; c: Controller }) {
   const v = c.view.value!, st = s.state.value!, m = st.match;
   const g = v.game;
   const race = st.config.raceTo;
+  const open = useSignal<Side | null>(null);
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (open.value === null) return;
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) open.value = null; };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') open.value = null; };
+    document.addEventListener('pointerdown', out);
+    addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', out); removeEventListener('keydown', esc); };
+  }, [open.value]);
   return (
-    <header class="score">
-      <Plate s={s} c={c} k={0} />
+    <header class="score" ref={box}>
+      <Plate s={s} c={c} k={0} open={open} />
       <div class="mid">
         {race > 1 && m ? <><b>{m.wins[0]}</b><small>até {race}</small><b>{m.wins[1]}</b></>
           : g.mode === 'bola9' || g.mode === 'brasileira' ? <div class="vez"><small>{g.mode === 'bola9' ? 'menor' : 'da vez'}</small>{lowest(g) < 99 && <Ball id={lowest(g)} mode={g.mode} />}</div>
             : <small>contra</small>}
       </div>
-      <Plate s={s} c={c} k={1} />
+      <Plate s={s} c={c} k={1} open={open} />
       <ShotClock s={s} c={c} />
+      {open.value !== null && <PlayerInfo key={open.value} s={s} c={c} k={open.value} />}
     </header>
   );
 }
@@ -92,85 +136,35 @@ export function Status({ s, c }: { s: Session; c: Controller }) {
   );
 }
 
-function PowerBar({ s, c }: { s: Session; c: Controller }) {
-  const from = useRef<number | null>(null);
-  const el = useRef<HTMLDivElement>(null);
-  const p = c.power.value;
-  const fire = () => { from.current = null; const e = c.shoot(); if (e) s.onError(e); };
-  return (
-    <div class={`power${from.current !== null || c.charging.value ? ' live' : ''}`}>
-      <div
-        ref={el} class="track" role="slider" tabIndex={0} aria-label="Força: arraste para baixo e solte" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p * 100)} aria-orientation="vertical"
-        onPointerDown={(e) => { from.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); c.setPower(0); }}
-        onPointerMove={(e) => { if (from.current !== null) c.setPower((e.clientY - from.current) / (el.current!.clientHeight * 0.86)); }}
-        onPointerUp={() => { if (from.current !== null) fire(); }}
-        onPointerCancel={() => { from.current = null; c.setPower(0); }}
-      >
-        <i style={{ height: `${p * 100}%` }} />
-        <span class="stick" style={{ transform: `translateY(${p * 86}%)` }} />
-      </div>
-      <b>{p > 0 ? `${Math.round(p * 100)}%` : 'Força'}</b>
-    </div>
-  );
-}
-
-function SpinPad({ c }: { c: Controller }) {
-  const t = c.tip.value;
-  const held = useRef(false);
-  const move = (e: PointerEvent & { currentTarget: HTMLElement }) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    c.setTip(((e.clientX - r.left) / r.width - 0.5) * 2 * 0.62, -((e.clientY - r.top) / r.height - 0.5) * 2 * 0.62);
-  };
-  const el = c.elevation, max = maxElevation(c.view.value!.game.mode);
-  const deg = (x: number) => Math.round((x * 180) / Math.PI);
-  return (
-    <div class="spin">
-      <div class="pad" title="Onde o taco toca a branca. Duplo clique centraliza." role="group" aria-label="Efeito" onPointerDown={(e) => { held.current = true; e.currentTarget.setPointerCapture(e.pointerId); move(e); }} onPointerMove={(e) => { if (held.current) move(e); }} onPointerUp={() => { held.current = false; }} onPointerCancel={() => { held.current = false; }} onDblClick={() => c.setTip(0, 0)}>
-        <i class="lim" /><i class="dot" style={{ left: `${50 + (t.a / 0.62) * 50}%`, top: `${50 - (t.b / 0.62) * 50}%` }} />
-      </div>
-      <label>Taco {deg(el)}°<input type="range" min={0} max={max} step={0.01} value={el} aria-label="Elevação do taco" onInput={(e) => c.setElev(Number(e.currentTarget.value))} /></label>
-    </div>
-  );
-}
-
-/** Régua para ajuste fino: arraste longo, giro mínimo. */
-function FineAim({ c }: { c: Controller }) {
-  const x = useRef<number | null>(null);
-  const pos = useSignal(0);
-  return (
-    <div class="fine" title="Ajuste fino da mira" role="group" aria-label="Ajuste fino da mira" style={{ backgroundPositionX: `${pos.value}px` }}
-      onPointerDown={(e) => { x.current = e.clientX; e.currentTarget.setPointerCapture(e.pointerId); }}
-      onPointerMove={(e) => { if (x.current === null) return; const d = e.clientX - x.current; x.current = e.clientX; pos.value += d; c.rotate(-d * 0.00022); }}
-      onPointerUp={() => { x.current = null; }} onPointerCancel={() => { x.current = null; }}><i /></div>
-  );
-}
-
 export function Controls({ s, c }: { s: Session; c: Controller }) {
   const v = c.view.value!, g = v.game, st = s.state.value!;
   const mine = c.myTurn;
   const groups = g.mode === 'bola8' || g.mode === 'parimpar';
   const cams = [['mira', 'aim', 'Mira'], ['topo', 'top', 'De cima'], ['livre', 'orbit', 'Livre']] as const;
   const m = st.match, side = c.mySide;
-  const ext = mine && side !== null && m?.deadline && !m.extension[side];
+  useTick(500, mine && !!m?.deadline);
+  const ext = mine && side !== null && m?.deadline && !m.extension[side] && m.deadline - s.now() < 20000;
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const pocket = c.pocket.value;
   return (
     <>
       <nav class="cams" aria-label="Câmera">
-        {cams.map(([k, i, t], n) => <button key={k} aria-pressed={c.cam.value === k} title={`${t} (tecla ${n + 1})`} onClick={() => c.setCam(k)}><Icon n={i} /><span>{t}</span></button>)}
+        {cams.map(([k, i, t], n) => <button key={k} aria-pressed={c.cam.value === k} aria-label={t} onClick={() => c.setCam(k)} {...tip({ mira: 'Atrás do taco, para executar', topo: 'De cima, para escolher a jogada', livre: 'Gire em volta da mesa' }[k], String(n + 1))}><Icon n={i} /><span>{t}</span></button>)}
       </nav>
       {mine && (
         <>
           <div class="calls">
-            {g.canPass && <button onClick={() => s.option('pass')} title={optionText('pass', g).hint}>Devolver a vez</button>}
-            {g.canPush && <button aria-pressed={c.push.value} onClick={() => c.setPush(!c.push.value)} title="Suspende bola errada e tabela nesta tacada">Push-out</button>}
-            {groups && g.call === 'todas' && g.phase === 'play' && <button aria-pressed={c.safety.value} onClick={() => { c.safety.value = !c.safety.value; }} title="Passa a vez mesmo se encaçapar">Defesa</button>}
-            {needsPocket(g) && !c.safety.value && <span class="tag">{c.pocket.value === null ? 'Escolha a caçapa' : `Caçapa: ${c.stage.g.pockets[c.pocket.value].name}`}</span>}
+            {g.canPass && <button onClick={() => s.option('pass')} {...tip(optionText('pass', g).hint)}>Devolver a vez</button>}
+            {g.canPush && <button aria-pressed={c.push.value} onClick={() => c.setPush(!c.push.value)} {...tip('Nesta tacada não importa acertar a menor nem tocar tabela. Depois, o adversário joga ou devolve a vez.')}>Push-out</button>}
+            {groups && g.call === 'todas' && g.phase === 'play' && <button aria-pressed={c.safety.value} onClick={() => { c.safety.value = !c.safety.value; }} {...tip('Passa a vez mesmo se encaçapar')}>Defesa</button>}
+            {needsPocket(g) && !c.safety.value && <span class={`tag${pocket === null ? ' ask-pocket' : ''}`}>{pocket === null ? 'Clique na caçapa' : 'Caçapa escolhida'}</span>}
             {g.inHand && c.cam.value === 'topo' && <button onClick={() => c.setCam('mira')}>Mirar daqui</button>}
-            {ext && <button onClick={() => s.dispatch({ t: 'extend' })} title="Uma vez por partida">+30 s</button>}
+            {ext && <button onClick={() => s.dispatch({ t: 'extend' })} {...tip('Uma vez por partida')}>+30 s</button>}
           </div>
           <FineAim c={c} />
-          <SpinPad c={c} />
+          <SpinControl c={c} />
           <PowerBar s={s} c={c} />
-          {settings.value.hints && <p class="help">Arraste para mirar. Puxe a força para baixo e solte.</p>}
+          {settings.value.hints && side !== null && (m?.stats[side].shots ?? 0) < 3 && <p class="help">{touch ? 'Arraste a mesa para mirar. Puxe o taco para baixo e solte.' : 'Arraste para mirar. Puxe o taco para baixo e solte.'}</p>}
         </>
       )}
     </>
@@ -179,11 +173,30 @@ export function Controls({ s, c }: { s: Session; c: Controller }) {
 
 export function Decision({ s, c }: { s: Session; c: Controller }) {
   const v = c.view.value!, p = v.game.pending;
+  const head = useRef<HTMLHeadingElement>(null);
+  const shown = !!p && !v.animating && p.who === c.mySide && s.state.value!.phase === 'playing';
+  useEffect(() => { if (shown) head.current?.focus({ preventScroll: true }); }, [shown]);
   if (!p || v.animating || p.who !== c.mySide || s.state.value!.phase !== 'playing') return null;
   return (
     <section class="card decide" role="alertdialog" aria-label="Sua decisão">
-      <h2>{DECISIONS[p.kind]}</h2>
+      <h2 ref={head} tabIndex={-1}>{DECISIONS[p.kind]}</h2>
       <div class="choices">{p.options.map((o, i) => { const t = optionText(o, v.game); return <button key={o} class={i === 0 ? 'primary' : ''} onClick={() => s.option(o)}><strong>{t.label}</strong><small>{t.hint}</small></button>; })}</div>
+    </section>
+  );
+}
+
+/** O outro propôs impasse: pergunta sem tampar a mesa nem agir sozinho. */
+export function StalemateAsk({ s, c }: { s: Session; c: Controller }) {
+  const st = s.state.value!, m = st.match, side = c.mySide;
+  if (!m || side === null || st.phase !== 'playing' || !m.stalemate[side ? 0 : 1] || m.stalemate[side]) return null;
+  return (
+    <section class="card ask-card" role="alertdialog" aria-label="Proposta de impasse">
+      <h2>{nickOf(s, m.players[side ? 0 : 1])} propôs impasse</h2>
+      <p>Se você aceitar, a mesa é remontada e o progresso desta partida se perde.</p>
+      <div class="choices">
+        <button class="primary" onClick={() => s.dispatch({ t: 'stalemate', on: false })}>Continuar jogando</button>
+        <button onClick={() => s.dispatch({ t: 'stalemate', on: true })}>Aceitar e remontar</button>
+      </div>
     </section>
   );
 }
@@ -201,7 +214,7 @@ export function Paused({ s, c }: { s: Session; c: Controller }) {
   return (
     <section class="card pause" role="alertdialog" aria-label="Partida pausada">
       <h2>{away.length > 1 ? 'Os dois jogadores caíram' : `${o?.nick} caiu`}</h2>
-      <p>A partida está pausada e o relógio parou. A mesa espera a volta por até 3 minutos ({clock(gone)}).</p>
+      <p>O relógio parou e o lugar está guardado: {away.length > 1 ? 'eles têm' : `${o?.nick} tem`} <b>{clock(AUTO_WO - gone)}</b> para voltar.</p>
       {side !== null && (
         <div class="choices">
           <button class="primary" onClick={() => s.dispatch({ t: 'sub', level: 'clube' })}><strong>Bot no lugar</strong><small>Joga até {o?.nick} voltar</small></button>
@@ -230,13 +243,19 @@ export function Ending({ s, c }: { s: Session; c: Controller }) {
   const asked = st.rematch.includes(me);
   const queued = st.queue.includes(me);
   return (
-    <section class="card end">
+    <section class={`card end${seated && r.winner && r.winner !== me ? ' lost' : ''}`}>
       <h2>{!r.winner ? 'Partida encerrada' : r.winner === me ? 'Você venceu!' : `${nickOf(s, r.winner)} venceu`}</h2>
       <p>{cap(REASONS[r.reason as keyof typeof REASONS] ?? '')}{g.mode === 'brasileira' ? `, ${g.score[0]} a ${g.score[1]}` : r.wins[0] + r.wins[1] > 1 ? `, ${r.wins[0]} a ${r.wins[1]}` : ''}.</p>
+      {st.match && (
+        <table class="sum">
+          <thead><tr><th><span class="sr">Número</span></th>{st.match.players.map((p) => <th key={p}>{nickOf(s, p)}</th>)}</tr></thead>
+          <tbody>{([['Encaçapadas', 'potted'], ['Maior sequência', 'best'], ['Faltas', 'fouls'], ['Tacadas', 'shots']] as const).map(([t, q]) => <tr key={q}><th>{t}</th>{st.match!.stats.map((x, i) => <td key={i}>{x[q]}</td>)}</tr>)}</tbody>
+        </table>
+      )}
       {next ? <p class="next">{next === me ? 'Você entra' : `${nickOf(s, next)} entra`} contra {r.winner === me ? 'você' : nickOf(s, r.winner ?? undefined)} em {left} s.</p> : null}
       <div class="choices">
         {seated && !next && <button class="primary" disabled={asked} onClick={() => s.dispatch({ t: 'rematch' })}><strong>{asked ? 'Esperando o adversário' : 'Revanche'}</strong><small>Mesmas regras</small></button>}
-        {seated && !next && <button onClick={() => s.dispatch({ t: 'stand' })}><strong>Levantar</strong><small>Volta para a preparação da mesa</small></button>}
+        {seated && !next && <button onClick={() => s.dispatch({ t: 'stand' })}><strong>Mudar regras</strong><small>Levanta e volta à preparação</small></button>}
         {!seated && <button class={queued ? '' : 'primary'} onClick={() => s.dispatch({ t: 'queue', on: !queued })}><strong>{queued ? 'Sair da fila' : 'Entrar na fila'}</strong><small>{queued ? `Você é o ${st.queue.indexOf(me) + 1}º` : 'Joga contra quem ganhar'}</small></button>}
       </div>
     </section>
@@ -250,7 +269,7 @@ export function useInset(c: Controller, drawer: boolean, playing: boolean, lobby
     const f = () => {
       const w = innerWidth, h = innerHeight, small = w < 820, low = h < 520;
       c.stage.inset = lobby && !small ? { top: 0, bottom: 0, left: 470, right: drawer ? 350 : 0 }
-        : { top: playing ? (low ? 62 : 118) : 0, bottom: playing ? (low ? 10 : small ? 150 : 84) : 0, left: low || small ? 8 : 24, right: (drawer && !small ? 350 : 0) + (playing ? (small && !low ? 8 : 112) : 0) };
+        : { top: playing ? (low ? 62 : 118) : 0, bottom: playing ? (low ? 10 : small ? 206 : 84) : 0, left: low || small ? 8 : 24, right: (drawer && !small ? 350 : 0) + (playing ? (small && !low ? 8 : 112) : 0) };
     };
     f();
     addEventListener('resize', f);
