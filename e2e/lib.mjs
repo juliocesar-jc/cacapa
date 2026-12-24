@@ -20,6 +20,7 @@ export async function player(browser, nick, { net = 'local', hash = '', size = {
   const p = await c.newPage();
   // Por página, não por contexto: várias abas do mesmo contexto são jogadores diferentes.
   await p.addInitScript(([n, q]) => {
+    if (top !== window) return; // não mexe nos quadros do YouTube
     if (!localStorage.getItem('cacapa.perfil') || !sessionStorage.getItem('ok')) localStorage.setItem('cacapa.perfil', JSON.stringify({ nick: n, hue: n.length * 47, avatar: '' }));
     sessionStorage.setItem('ok', '1');
     if (!localStorage.getItem('cacapa.ajustes')) localStorage.setItem('cacapa.ajustes', JSON.stringify({ quality: q }));
@@ -40,7 +41,7 @@ export async function player(browser, nick, { net = 'local', hash = '', size = {
   // A captura de áudio da janelinha pergunta por câmera e microfone, que o site bloqueia de propósito.
   p.on('console', (m) => { if (m.type() === 'error' && !/ERR_|WebSocket|favicon|Permissions policy violation: (camera|microphone)/.test(m.text())) p.errors.push(m.text()); });
   await p.goto(`${URL0}?net=${net}${hash}`);
-  await p.waitForSelector('.home, .lobby, .score');
+  await p.waitForSelector('.home, .lobby, .score', { timeout: 60000 });
   if (hash) await p.click('text=Entrar na mesa');
   return p;
 }

@@ -1,8 +1,9 @@
 // Partidas de verdade em navegadores de verdade.
 //   npm run build && npx vite preview --port 4517   (em outro terminal)
-//   npm run e2e            roda todos os cenários, 3 por vez
+//   npm run e2e            roda todos os cenários, até 3 por vez
 //   npm run e2e -- fila    roda só os citados
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { drawn, launch, OUT, peek, play, player, synced, table, until } from './lib.mjs';
 
@@ -178,6 +179,9 @@ const tests = {
   async radio(b) {
     const [A, B] = await duo(b);
     const yt = (p) => p.evaluate(() => { const y = window.cacapa.radio; return { status: y.status.value, pos: y.pos() }; });
+    // O primeiro carregamento do player se perde para o amigo: a rádio tem de se recuperar sozinha.
+    let lost = 0;
+    await B.route(/youtube-nocookie\.com\/embed/, (r) => (lost++ ? r.continue() : r.abort()));
     await A.click('.top [aria-label="Rádio"]');
     for (const v of ['https://youtu.be/M7lc1UVf-VE', 'https://www.youtube.com/watch?v=jNQXAC9IVRw&t=3']) {
       await A.fill('.add input', v);
@@ -186,7 +190,8 @@ const tests = {
     }
     const r = await until(async () => { const x = (await peek(B)).radio; return x.current && x.queue.length === 1 && x; }, 'fila chega ao amigo');
     ok(r.current.vid === 'M7lc1UVf-VE' && r.queue[0].vid === 'jNQXAC9IVRw', 'fila igual para os dois: ' + r.current.title);
-    await until(async () => (await yt(A)).status === 'playing' && (await yt(B)).status === 'playing', 'toca nos dois', 30000);
+    await until(async () => (await yt(A)).status === 'playing' && (await yt(B)).status === 'playing', 'toca nos dois', 40000);
+    ok(lost > 1, 'player que não carrega é refeito sozinho');
     await A.waitForTimeout(3500);
     const [a, c] = await Promise.all([yt(A), yt(B)]);
     ok(Math.abs(a.pos - c.pos) < 1.2, `mesma música no mesmo ponto: ${a.pos.toFixed(1)} s e ${c.pos.toFixed(1)} s`);
@@ -366,6 +371,8 @@ const one = (n) => new Promise((done) => {
   c.on('close', (k) => { clearTimeout(kill); if (k !== 0) bad++; console.log(`${k === 0 ? 'PASSOU' : 'FALHOU'} ${n} (${Math.round((Date.now() - t) / 1000)} s)\n${out}`); done(); });
 });
 const queue = [...names];
-await Promise.all([0, 1, 2].map(async () => { while (queue.length) await one(queue.shift()); }));
+// Sem placa de vídeo, cada navegador ocupa vários núcleos: em máquina pequena, um cenário por vez.
+const lanes = Math.max(1, Math.min(3, Math.floor(os.availableParallelism() / 6)));
+await Promise.all(Array.from({ length: lanes }, async () => { while (queue.length) await one(queue.shift()); }));
 console.log(bad ? `${bad} de ${names.length} falharam` : `${names.length} cenários passaram`);
 process.exit(bad ? 1 : 0);
