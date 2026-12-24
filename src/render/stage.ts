@@ -3,7 +3,9 @@ import type { Mode } from '../rules';
 import { tableOf } from '../rules';
 import { tableGeometry, type TableGeometry } from '../physics/table';
 import { ballTexture, blobTexture, caquinhoTexture, CLOTHS, wallTexture, woodTexture } from './textures';
-import { buildTable, BACK, FRAME } from './table';
+import { BACK, FRAME } from '../rules/cue';
+import { CABINET, ROOM, stepLoose, type Loose, type Solid } from './loose';
+import { buildTable } from './table';
 
 export type CamMode = 'mira' | 'topo' | 'livre';
 export interface GuideView {
@@ -15,7 +17,7 @@ export interface GuideView {
 }
 export interface CueView { x: number; y: number; dx: number; dy: number; el: number; a: number; b: number; pull: number; visible: boolean }
 
-const FLOOR = -0.83;
+const FLOOR = ROOM.floor;
 const P = (x: number, y: number, z: number, o = new THREE.Vector3()) => o.set(x, z, -y);
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt));
 
@@ -34,6 +36,8 @@ export class Stage {
   yaw = 0; pitch = 0.4; dist = 1.05;
   orbit = { yaw: 0.7, pitch: 0.55, dist: 2.7 };
   topZoom = 1;
+  /** Inclinação do taco: a câmera da mira sobe junto para ele não tampar a jogada. */
+  cueLift = 0;
   /** Espaço ocupado pela interface, em pixels, para centralizar a mesa no que sobra. */
   inset = { top: 0, right: 0, bottom: 0, left: 0 };
   private camPos = new THREE.Vector3(0, 3, 0.01);
@@ -280,6 +284,7 @@ export class Stage {
       return m;
     });
     for (const id of [...this.balls.keys()]) this.removeBall(id);
+    this.clearLoose();
   }
 
   /* ---------------------------------------------------------------- bolas */
@@ -338,6 +343,45 @@ export class Stage {
     this.axis.set(wx / w, wz / w, -wy / w);
     b.mesh.quaternion.premultiply(this.dq.setFromAxisAngle(this.axis, w * dt)).normalize();
   }
+
+  /* ---------------------------------------------------- bolas pelo chão */
+
+  private loose: { b: Loose; mesh: THREE.Mesh }[] = [];
+  onFloorHit: (speed: number, x: number) => void = () => {};
+
+  /** A bola pulou da mesa: vira um objeto solto, independente da partida. */
+  release(id: number, vx: number, vy: number, vz: number) {
+    const o = this.ball(id);
+    const mesh = new THREE.Mesh(o.mesh.geometry.clone(), (o.mesh.material as THREE.Material).clone());
+    mesh.castShadow = true;
+    mesh.quaternion.copy(o.mesh.quaternion);
+    const R = this.g.spec.R;
+    this.loose.push({ b: { x: o.x, y: o.y, z: o.z, vx, vy, vz, R, wx: -vy / R, wy: vx / R, age: 0 }, mesh });
+    this.scene.add(mesh);
+    this.place(id, o.x, o.y, o.z, false);
+  }
+
+  private updateLoose(dt: number) {
+    if (!this.loose.length) return;
+    const { L, W, noseH } = this.g.spec;
+    const solids: Solid[] = [{ x: 0, y: 0, hx: L / 2 + FRAME, hy: W / 2 + FRAME, top: noseH + 0.006 }, CABINET];
+    this.loose = this.loose.filter(({ b, mesh }) => {
+      stepLoose(b, dt, solids, (v) => { if (v > 0.3) this.onFloorHit(v, b.x); });
+      P(b.x, b.y, b.z, mesh.position);
+      const w = Math.hypot(b.wx, b.wy);
+      if (w > 1e-3) mesh.quaternion.premultiply(this.dq.setFromAxisAngle(this.axis.set(b.wx / w, 0, -b.wy / w), w * dt));
+      mesh.scale.setScalar(Math.min(1, Math.max(0.001, (7 - b.age) / 0.35)));
+      if (b.age < 7) return true;
+      this.dropLoose(mesh);
+      return false;
+    });
+  }
+  private dropLoose(mesh: THREE.Mesh) {
+    this.scene.remove(mesh);
+    mesh.geometry.dispose();
+    (mesh.material as THREE.Material).dispose();
+  }
+  clearLoose() { for (const l of this.loose) this.dropLoose(l.mesh); this.loose = []; }
 
   /* ----------------------------------------------------- taco, mira, marcas */
 
@@ -451,7 +495,8 @@ export class Stage {
       up = portrait ? 1 : 2;
     } else if (this.camMode === 'mira') {
       const { x, y, dx, dy } = this.focus;
-      const c = Math.cos(this.pitch) * this.dist, s = Math.sin(this.pitch) * this.dist;
+      const pitch = Math.min(1.35, Math.max(this.pitch, this.cueLift > 0.08 ? this.cueLift + 0.24 : 0));
+      const c = Math.cos(pitch) * this.dist, s = Math.sin(pitch) * this.dist;
       P(x - dx * c, y - dy * c, 0.05 + s, pos);
       P(x + dx * 0.32, y + dy * 0.32, 0.02, look);
     } else {
@@ -523,6 +568,7 @@ export class Stage {
   }
 
   render(dt: number) {
+    this.updateLoose(dt);
     this.renderer.render(this.scene, this.camera);
     // Qualidade automática: cai um nível se ficar abaixo de ~40 fps por alguns segundos.
     if (!this.auto || document.hidden || dt > 0.25) return;

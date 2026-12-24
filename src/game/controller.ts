@@ -5,7 +5,7 @@
 import { effect, signal } from '@preact/signals';
 import { sampleTrack, simulate, St, type BallPos, type Sample, type Shot, type SimEvent, type SimResult } from '../physics/sim';
 import {
-  applyShot, defaultCue, geo, legalTargets, maxElevation, needsPocket, newGame, tableOf, validCue, type GameState, type Mode, type ShotInput, type Side,
+  applyShot, cueFloor, defaultCue, geo, legalTargets, maxElevation, needsPocket, newGame, tableOf, validCue, type GameState, type Mode, type ShotInput, type Side,
 } from '../rules';
 import type { Session } from '../room/session';
 import { settings } from '../room/profile';
@@ -20,7 +20,9 @@ export interface View { match: string; shotNo: number; game: GameState; animatin
 
 interface Anim {
   no: number; sim: SimResult; events: SimEvent[]; next: number; start: number; t: number; shot: Shot; by: Side;
-  falls: Map<number, { t: number; x: number; y: number; vx: number; vy: number; z: number; vz: number; pocket: number | null }>;
+  falls: Map<number, { t: number; x: number; y: number; vx: number; vy: number; z: number; vz: number; pocket: number }>;
+  /** Saíram da mesa: quem as desenha agora é o chão da sala. */
+  gone: Set<number>;
   power: number; local: boolean;
 }
 
@@ -74,6 +76,7 @@ export class Controller {
   constructor(canvas: HTMLCanvasElement, private session: Session) {
 
     this.stage = new Stage(canvas);
+    this.stage.onFloorHit = (v, x) => sfx.floor(v, x);
     this.bind(canvas);
     this.off.push(effect(() => {
       this.stage.setQuality(settings.value.quality);
@@ -250,7 +253,7 @@ export class Controller {
   }
   setElev(v: number) {
     const m = this.view.value;
-    this.elev.value = Math.max(0, Math.min(m ? maxElevation(m.game.mode) : 1.2, v));
+    this.elev.value = Math.max(0, Math.min(m ? maxElevation(m.game.mode, this.minElev.value) : 1.2, v));
     this.guideDirty = true;
   }
   setPower(v: number) { this.power.value = Math.max(0, Math.min(1, v)); this.guideDirty = true; }
@@ -295,7 +298,7 @@ export class Controller {
     this.down.value = [];
     this.anim = {
       no, sim, events: [...sim.events].sort((a, b) => a.t - b.t), next: 0, start: performance.now() / 1000 + (late ? -late : STRIKE), t: late ? late : -STRIKE,
-      shot, by, falls: new Map(), power: Math.pow(Math.max(0, (shot.speed - 0.12) / 8.3), 1 / 1.7), local,
+      shot, by, falls: new Map(), gone: new Set(), power: Math.pow(Math.max(0, (shot.speed - 0.12) / 8.3), 1 / 1.7), local,
     };
     this.pull = 0.02 + this.anim.power * 0.2;
     this.setDir(shot.dx, shot.dy);
@@ -321,7 +324,12 @@ export class Controller {
     if (e.k === 'pocket' || e.k === 'out') {
       const i = a.sim.ids.indexOf(e.a);
       const s = sampleTrack(a.sim.tracks[i], Math.max(0, e.t - 1e-6), this.sample);
-      a.falls.set(e.a, { t: e.t, x: s.x, y: s.y, vx: s.vx, vy: s.vy, z: s.z, vz: e.k === 'out' ? 0.6 : 0, pocket: e.k === 'pocket' ? e.p : null });
+      if (e.k === 'out') {
+        // Saiu da mesa: segue pelo chão da sala como objeto solto.
+        a.gone.add(e.a);
+        this.stage.place(e.a, s.x, s.y, s.z, false);
+        if (!silent) this.stage.release(e.a, s.vx, s.vy, 0.6);
+      } else a.falls.set(e.a, { t: e.t, x: s.x, y: s.y, vx: s.vx, vy: s.vy, z: s.z, vz: 0, pocket: e.p });
       this.down.value = [...this.down.value, e.a];
     }
     if (silent) return;
@@ -341,18 +349,16 @@ export class Controller {
     while (a.next < a.events.length && a.events[a.next].t <= t) this.event(a, a.events[a.next++], false);
     const R = this.stage.g.spec.R;
     a.sim.ids.forEach((id, i) => {
+      if (a.gone.has(id)) return;
       const f = a.falls.get(id);
       if (f) {
         const q = t - f.t;
         let x = f.x + f.vx * q, y = f.y + f.vy * q;
-        let z = f.z + f.vz * q - 4.9 * q * q;
-        if (f.pocket !== null) {
-          // Fica dentro do copo da caçapa enquanto cai.
-          const p = this.stage.g.pockets[f.pocket], ex = x - p.x, ey = y - p.y, d = Math.hypot(ex, ey), lim = p.r - R;
-          if (d > lim && lim > 0) { x = p.x + (ex / d) * lim; y = p.y + (ey / d) * lim; }
-        } else z = Math.max(z, -0.8);
-        const show = f.pocket !== null ? z > -0.12 : q < 1.4;
-        this.stage.place(id, x, y, z, show);
+        const z = f.z + f.vz * q - 4.9 * q * q;
+        // Fica dentro do copo da caçapa enquanto cai.
+        const p = this.stage.g.pockets[f.pocket], ex = x - p.x, ey = y - p.y, d = Math.hypot(ex, ey), lim = p.r - R;
+        if (d > lim && lim > 0) { x = p.x + (ex / d) * lim; y = p.y + (ey / d) * lim; }
+        this.stage.place(id, x, y, z, z > -0.12);
         this.stage.spin(id, -f.vy / R, f.vx / R, 0, dt);
         return;
       }
@@ -403,28 +409,6 @@ export class Controller {
   }
 
   /* ---------------------------------------------------------------- mira */
-
-  private computeMinElev(g: GameState): number {
-    // O taco precisa passar por cima da borda e das bolas atrás da branca.
-    const { spec } = geo(g.mode);
-    const R = spec.R, { x, y } = this.cue;
-    const bx = -this.dx, by = -this.dy;
-    const zTip = R + this.tip.value.b * R;
-    let el = 0;
-    const need = (d: number, h: number) => { if (d > 1e-3) el = Math.max(el, Math.atan2(h - zTip, d)); };
-    const tx = bx > 1e-9 ? (spec.L / 2 - x) / bx : bx < -1e-9 ? (-spec.L / 2 - x) / bx : Infinity;
-    const ty = by > 1e-9 ? (spec.W / 2 - y) / by : by < -1e-9 ? (-spec.W / 2 - y) / by : Infinity;
-    const d = Math.min(tx, ty);
-    if (d < 1.35) need(Math.max(d, R * 0.9), spec.noseH + 0.006 + 0.0065 + d * 0.005);
-    for (const b of this.balls) {
-      if (b.id === 0) continue;
-      const rx = b.x - x, ry = b.y - y, a = rx * bx + ry * by;
-      if (a < R || a > 1.35) continue;
-      const w = Math.abs(rx * by - ry * bx), r = 0.0066 + a * 0.005;
-      if (w < R + r) need(a, R + Math.sqrt(Math.max(0, (R + r) * (R + r) - w * w)));
-    }
-    return Math.min(maxElevation(g.mode), el);
-  }
 
   private updateGuide(g: GameState, shot: Shot, balls: BallPos[], mine: boolean) {
     const mode = this.session.state.value?.config.guide ?? 'longa';
@@ -538,7 +522,7 @@ export class Controller {
       }
       Object.assign(s, { dx: this.dx, dy: this.dy, a: this.tip.value.a, b: this.tip.value.b, pw: this.power.value });
       if (this.guideDirty) {
-        this.minElev.value = this.computeMinElev(g);
+        this.minElev.value = cueFloor({ ...g, balls: this.balls }, { dx: this.dx, dy: this.dy, b: this.tip.value.b }, this.cue);
         this.updateGuide(g, this.shot(Math.max(0.06, this.power.value || 0.4)), this.balls, true);
         this.guideDirty = false;
         this.dirtyNet = true;
@@ -580,6 +564,9 @@ export class Controller {
       } else if (this.guideDirty || !active) { this.stage.setGuide(null); this.guideDirty = !active; }
     }
     const show = active && !g.pending;
+    // Nunca desenha o taco dentro da mesa, nem durante a suavização da mira dos outros.
+    if (show) s.el = Math.max(s.el, cueFloor({ ...g, balls: this.balls }, s, this.cue));
+    this.stage.cueLift = this.cam.value === 'mira' && show ? s.el : 0;
     this.stage.setCue({ x: this.cue.x, y: this.cue.y, dx: s.dx, dy: s.dy, el: s.el, a: s.a, b: s.b, pull: 0.012 + s.pw * 0.22, visible: show && !this.placing.value });
     this.stage.setHand(this.cue.x, this.cue.y, mine && !!g.inHand, !this.badSpot.value);
     this.stage.setPockets(mine && needsPocket(g) && !this.safety.value, show && needsPocket(g) ? this.pocket.value : null);

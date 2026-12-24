@@ -97,6 +97,11 @@ export const sfx = {
     const r = ready();
     if (r) tone(r.c, out(r.c, r.m, x, Math.min(0.6, speed / 3)), 210, 80, 0.7, 0.07);
   },
+  /** Bola dura no piso ou na parede. */
+  floor(speed: number, x: number) {
+    const r = ready();
+    if (r) tone(r.c, out(r.c, r.m, x, Math.min(0.5, speed / 7)), 900, 320, 0.6, 0.05);
+  },
   ui(kind: 'turn' | 'foul' | 'win' | 'tick' | 'msg') {
     const r = ready();
     if (!r) return;
