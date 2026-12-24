@@ -374,6 +374,212 @@ const tests = {
     }
     return out;
   },
+  /** Replay da jogada e o link do lance, aberto por quem não está na mesa. */
+  async replay(b) {
+    const p = await player(b, 'Marina');
+    await p.click('text=Jogar contra o bot');
+    await p.click('text=Começar');
+    await until(async () => (await peek(p)).phase === 'playing', 'partida');
+    await p.evaluate(() => { window.cacapa.session.value.bot.step = () => {}; const s = window.cacapa.session.value, st = structuredClone(s.state.value), k = st.match.players.indexOf(s.id); st.match.game.turn = k; st.rev++; s.set(st); });
+    await until(async () => (await peek(p)).myTurn, 'minha vez');
+    await play([p], 0.9);
+    await until(async () => !(await peek(p)).anim, 'bolas paradas', 40000);
+    const before = await drawn(p), no = (await peek(p)).shotNo;
+    await p.click('[aria-label="Rever jogada"]');
+    await p.waitForSelector('.film');
+    ok(await p.evaluate(() => window.cacapa.ctrl.value.view.value.animating !== undefined && !!window.cacapa.ctrl.value.film.value), 'replay abre por cima da mesa');
+    const from = await drawn(p);
+    await until(async () => (await drawn(p)) !== from, 'as bolas se mexem no replay');
+    const url = await p.evaluate(async () => { let t = ''; navigator.clipboard.writeText = async (x) => { t = x; }; [...document.querySelectorAll('.film-acts button')].find((b) => /Mandar|link|Link/.test(b.textContent)).click(); await new Promise((r) => setTimeout(r, 200)); return t; });
+    ok(/#\/r\/[\w-]+$/.test(url) && url.length < 800, `link do lance com ${url.length} letras`);
+    await p.click('.film button:last-child');
+    await until(() => p.evaluate(() => !window.cacapa.ctrl.value.film.value), 'fecha');
+    await p.waitForTimeout(400);
+    ok((await drawn(p)) === before && (await peek(p)).shotNo === no, 'fechar devolve a mesa como estava');
+    const q = await (await b.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true })).newPage();
+    q.errors = []; q.on('pageerror', (e) => q.errors.push(String(e)));
+    await q.goto(url.replace(/#/, '?net=local#'));
+    await q.waitForSelector('.film', { timeout: 30000 });
+    await until(() => q.evaluate(() => window.cacapa.ctrl.value.stage.balls.size === 16), 'mesa do lance');
+    ok(!/mudou desde/.test(await q.textContent('.film')), 'quem abre o link vê a mesma jogada, sem entrar em mesa nenhuma');
+    ok(await q.evaluate(() => [...document.querySelectorAll('.film button')].every((e) => { const r = e.getBoundingClientRect(); return r.right <= innerWidth && r.left >= 0 && r.bottom <= innerHeight && r.height >= 40; })), 'celular: todos os botões cabem na tela');
+    await q.goto('about:blank');
+    await q.goto(url.replace(/#.*/, '?net=local#/r/xxxx'));
+    await q.waitForSelector('.toasts p');
+    ok(/incompleto/.test(await q.textContent('.toasts')), 'link estragado avisa em vez de quebrar');
+    return [p, q];
+  },
+  /** Desafios: resolver com três estrelas, errar, ver a solução. */
+  async desafio(b) {
+    const p = await player(b, 'Marina');
+    await p.click('text=Desafios');
+    await p.waitForSelector('.drill-grid');
+    ok((await p.locator('.drill-grid li').count()) === 12, 'mesa do dia e 12 mesas fixas');
+    await p.click('.drill-grid button >> nth=0');
+    await p.waitForSelector('.drill-top');
+    await p.waitForTimeout(400);
+    // As mesmas tacadas da solução, pela sessão que os controles usam.
+    const sol = await p.evaluate(() => window.cacapa.drill.value.table.value.sol.length);
+    for (let i = 0; i < sol; i++) {
+      await until(() => p.evaluate(() => !window.cacapa.ctrl.value.view.value.animating), 'mesa parada', 40000);
+      await p.evaluate((i) => { const d = window.cacapa.drill.value, [dx, dy, speed, a, b, se] = d.table.value.sol[i], l = Math.sqrt(dx * dx + dy * dy); d.shoot({ shot: { dx: dx / l, dy: dy / l, speed, a, b, ce: Math.sqrt(1 - se * se), se }, cue: null, pocket: null, safety: false, push: false }); }, i);
+    }
+    await p.waitForSelector('.drill-end', { timeout: 40000 });
+    ok((await p.locator('.drill-end .stars i.on').count()) === 3, 'mesa limpa no número certo dá três estrelas');
+    await until(async () => /Mesa perfeita/.test(await p.textContent('.toasts')), 'conquista');
+    ok(true, 'conquista avisada na hora');
+    await p.click('.drill-end .primary');
+    await p.waitForTimeout(600);
+    await p.evaluate(() => { window.cacapa.ctrl.value.setPower(0.05); window.cacapa.ctrl.value.shoot(); });
+    await until(() => p.evaluate(() => window.cacapa.drill.value.shots.value === 1 && !window.cacapa.ctrl.value.view.value.animating), 'tacada fraca');
+    const n = await p.evaluate(() => { const d = window.cacapa.drill.value; return [d.foul.value, d.state.value.match.game.balls.length === d.table.value.balls.length]; });
+    ok(n[0] && n[1], 'falta conta a tacada e devolve as bolas');
+    await p.click('[aria-label="Ver solução"]');
+    await p.waitForSelector('.film');
+    ok(await p.evaluate(() => window.cacapa.drill.value.peeked.value), 'ver a solução limita a uma estrela');
+    await p.reload();
+    await p.waitForSelector('.home');
+    await p.click('text=Desafios');
+    await p.waitForSelector('.drill-grid');
+    ok((await p.locator('.drill-grid li').first().locator('.stars i.on').count()) === 3, 'as estrelas ficam guardadas no aparelho');
+    return [p];
+  },
+  /** Aparência, reações, histórico: quatro pessoas em duplas. */
+  async duplas(b) {
+    const [A, hash] = await table(b, 'Marina');
+    await A.click('[aria-label="Formato"] >> text=Duplas');
+    await A.click('.hall.noite'); await A.click('.cloths button >> nth=1'); await A.click('.cues button >> nth=3');
+    const ps = [A];
+    for (const n of ['Caio', 'Bia', 'Teo']) ps.push(await player(b, n, { hash, ctx: A.context() }));
+    await until(async () => { const v = await peek(A); return v.seats.every(Boolean) && v.mates.every(Boolean); }, 'quatro sentados', 40000);
+    const D = ps[3];
+    ok(await D.evaluate(() => { const c = window.cacapa.session.value.state.value; return c.config.hall === 'noite' && c.config.cloth === 'azul' && c.members.find((m) => m.nick === 'Marina').cue === 'rubi'; }), 'salão, pano e taco escolhidos chegam para todos');
+    ok(await D.evaluate(() => document.querySelector('.hall.boteco').disabled), 'só quem abriu a mesa troca o salão');
+    await A.click('text=Começar');
+    await until(async () => (await peek(D)).phase === 'playing', 'começou');
+    const seen = [];
+    for (let i = 0; i < 7; i++) {
+      const v = await peek(A);
+      if (v.phase !== 'playing') break;
+      const k = v.pending ? v.pending.who : v.teams.findIndex((t) => t.includes(v.turn));
+      const up = v.up[k], partner = v.teams[k].find((x) => x !== up);
+      const q = ps[(await Promise.all(ps.map(peek))).findIndex((x) => x.me === partner)];
+      if (!v.pending) { ok(!(await peek(q)).myTurn && !(await q.locator('.power').count()), `vez de ${v.names[up]}: ${v.names[partner]}, da mesma dupla, não tem os controles`); seen.push([k, up]); }
+      // Fraquinho: quase sempre passa a vez, para o revezamento aparecer.
+      await play(ps, 0.2);
+      await synced(ps, 'tacada nas quatro telas', 40000);
+    }
+    ok(new Set(seen.map((x) => x[1])).size >= 3, `revezaram ${new Set(seen.map((x) => x[1])).size} jogadores`);
+    // Reação de um aparece para os outros, uma por vez.
+    await D.click('.emote-open'); await D.click('.emote-pick button >> nth=0');
+    await until(() => A.evaluate(() => document.querySelector('.emote')?.textContent.includes('Aplauso')), 'reação chega');
+    ok(true, 'reação do Teo aparece na tela da Marina');
+    ok(await D.evaluate(() => { const s = window.cacapa.session.value; let n = 0; for (let i = 0; i < 20; i++) { const a = s.emotes.value.length; s.react(1); n += s.emotes.value.length - a; } return n <= 1; }), 'insistir não enche a tela');
+    await A.evaluate(() => window.cacapa.session.value.dispatch({ t: 'concede' }));
+    await until(async () => (await peek(D)).phase === 'result', 'fim');
+    await until(() => A.evaluate(() => JSON.parse(localStorage.getItem('cacapa.historico'))?.games >= 1), 'histórico salvo', 20000);
+    const h = await A.evaluate(() => JSON.parse(localStorage.getItem('cacapa.historico')));
+    ok(h.log.length === 1 && Object.keys(h.foes).length === 2, 'histórico guarda o jogo uma vez, contra os dois adversários');
+    return ps;
+  },
+  /** Campeonato de quatro com duas pessoas e dois bots. */
+  async copa(b) {
+    const [A, hash] = await table(b, 'Marina');
+    await A.click('[aria-label="Formato"] >> text=Copa de 4');
+    const B = await player(b, 'Caio', { hash, ctx: A.context() });
+    const C = await player(b, 'Bia', { hash, ctx: A.context() });
+    await until(async () => (await A.locator('.entrants li:not(.free)').count()) === 3, 'três inscritos', 40000);
+    await C.click('text=Sair do campeonato');
+    await until(async () => (await A.locator('.entrants li:not(.free)').count()) === 2, 'Bia saiu');
+    ok(true, 'quem quiser só assistir sai da chave');
+    await A.click('text=Sortear a chave');
+    const all = [A, B, C];
+    await until(async () => (await peek(C)).cup, 'chave para todos');
+    ok((await peek(C)).cup.people.filter((p) => p.bot).length === 2, 'bots completam a chave');
+    let games = 0;
+    for (let t = 0; t < 60; t++) {
+      const v = await peek(A);
+      if (v.phase === 'result' && v.cup.rounds.at(-1)[0] !== null) break;
+      if (v.phase === 'playing') {
+        // Quem está jogando contra bot ganha; no duelo dos dois, o Caio desiste.
+        await A.evaluate(() => { const s = window.cacapa.session.value, st = s.state.value, ids = st.match.players, bot = ids.find((x) => x.startsWith('bot:')); const loser = bot ?? st.members.find((m) => m.nick === 'Caio').id; s.bot.port.act(loser, { t: 'concede' }); });
+        games++;
+        await until(async () => (await peek(A)).phase !== 'playing', 'partida acaba');
+        if (games === 1) { await until(async () => (await C.locator('.cup-end .bracket').count()) === 1, 'chave na tela da plateia'); ok(true, 'todos veem a chave entre as partidas'); await C.screenshot({ path: OUT + 'copa.png' }); }
+      } else await A.evaluate(() => { const s = window.cacapa.session.value, st = structuredClone(s.state.value); if (st.phase === 'result' && st.nextAt) { st.nextAt = s.now(); st.rev++; s.set(st); } });
+      await A.waitForTimeout(350);
+    }
+    const v = await until(async () => { const x = await peek(C); return x.cup?.rounds.at(-1)[0] != null && x; }, 'campeão');
+    ok(v.cup.people[v.cup.rounds.at(-1)[0]].nick === 'Marina' && games === 3, `campeão em ${games} partidas`);
+    ok(/Conquista: Campe/.test(await until(async () => { const t = await A.textContent('.toasts'); return /Campe/.test(t) && t; }, 'conquista de campeão')), 'conquista de campeão');
+    ok(!(await B.locator('text=Voltar à preparação').count()), 'só o anfitrião abre outra rodada');
+    await A.click('text=Voltar à preparação');
+    await until(async () => { const x = await peek(B); return x.phase === 'lobby' && !x.cup; }, 'preparação');
+    ok((await peek(A)).names && Object.keys((await peek(A)).names).length === 3, 'os bots da chave saem');
+    return all;
+  },
+  /** Voz: som de verdade passando entre dois navegadores, e só entre quem entrou. */
+  async voz(b) {
+    const [A, B, hash] = await duo(b);
+    const C = await player(b, 'Bia', { hash, ctx: A.context() });
+    const join = async (p) => { await p.click('[aria-label^="Conversa"]'); await p.click('text=Entrar na voz'); };
+    ok(await A.evaluate(() => !window.cacapa.session.value.voice.on.value), 'microfone fechado até a pessoa entrar');
+    await join(A);
+    await until(() => B.evaluate(() => Object.keys(window.cacapa.session.value.voice.people.value).length === 1), 'Caio vê que Marina entrou');
+    ok(await B.evaluate(() => window.cacapa.session.value.voice.calls.size === 0), 'sem entrar, nenhuma conexão de voz se abre');
+    await join(B);
+    const linked = (p) => p.evaluate(() => Object.values(window.cacapa.session.value.voice.people.value).some((q) => q.link === 'ok'));
+    await until(async () => (await linked(A)) && (await linked(B)), 'voz ligada', 30000);
+    const hears = (p) => p.evaluate(async () => { const c = [...window.cacapa.session.value.voice.calls.values()][0]; let n = 0; (await c.pc.getStats()).forEach((r) => { if (r.type === 'inbound-rtp') n = r.totalAudioEnergy ?? 0; }); return n; });
+    await until(async () => (await hears(A)) > 0 && (await hears(B)) > 0, 'som chega dos dois lados', 20000);
+    ok(true, 'som chega nos dois sentidos');
+    const id = (await peek(A)).me;
+    await until(() => B.evaluate((id) => !!document.querySelector('.voice li.talking') && !!id, id), 'quem fala acende', 15000);
+    ok(true, 'quem está falando acende');
+    await A.click('.mic-btn');
+    await until(() => B.evaluate(() => Object.values(window.cacapa.session.value.voice.people.value)[0].mic === false), 'mudo aparece');
+    await B.waitForTimeout(600);
+    const e = await hears(B); await B.waitForTimeout(2500);
+    ok((await hears(B)) - e < 1e-6, 'no mudo, nenhum som sai');
+    ok(await C.evaluate(() => window.cacapa.session.value.voice.calls.size === 0), 'quem não entrou não recebe nada');
+    // Oferta forjada por quem não está na voz não abre conexão.
+    const before = await A.evaluate(() => window.cacapa.session.value.voice.calls.size);
+    await C.evaluate(() => { const m = window.cacapa.session.value.mesh; for (const k of m.peers.keys()) m.send({ k: 'vsig', sid: 'falso', sdp: { type: 'offer', sdp: 'v=0' } }, { to: k, relay: true }); });
+    await A.waitForTimeout(800);
+    ok((await A.evaluate(() => window.cacapa.session.value.voice.calls.size)) === before, 'oferta de quem está fora da voz é ignorada');
+    await A.screenshot({ path: OUT + 'voz.png' });
+    await A.click('[aria-label="Sair da voz"]');
+    await until(() => B.evaluate(() => Object.keys(window.cacapa.session.value.voice.people.value).length === 0), 'saída aparece');
+    ok(await A.evaluate(() => window.cacapa.session.value.voice.stream === null), 'sair fecha o microfone');
+    await play([A, B], 0.4); await synced([A, B], 'jogo segue');
+    ok(true, 'a partida não percebe nada');
+    return [A, B, C];
+  },
+  /** Aplicativo: instala, abre sem internet e joga contra o bot. Precisa do build, não do servidor de desenvolvimento. */
+  async pwa(b) {
+    const ctx = await b.newContext({ viewport: { width: 1000, height: 620 } }), p = await ctx.newPage();
+    p.errors = []; p.on('pageerror', (e) => p.errors.push(String(e)));
+    const url = process.env.URL ?? 'http://localhost:4517/';
+    await p.goto(url);
+    await p.evaluate(async () => { const m = await (await fetch(document.querySelector('link[rel=manifest]').href)).json(); for (const i of m.icons) if (!(await fetch(new URL(i.src, document.querySelector('link[rel=manifest]').href))).ok) throw new Error(i.src); });
+    ok(true, 'manifesto e ícones no ar');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await until(() => p.evaluate(() => !!navigator.serviceWorker.controller), 'aplicativo no controle');
+    const cdp = await ctx.newCDPSession(p), { installabilityErrors: bad } = await cdp.send('Page.getInstallabilityErrors');
+    ok(bad.every((e) => /incognito/.test(e.errorId)), 'o navegador aceita instalar ' + bad.map((e) => e.errorId).join());
+    await ctx.setOffline(true);
+    await p.reload();
+    await p.waitForSelector('.home', { timeout: 30000 });
+    ok(true, 'abre sem internet');
+    await p.fill('.home input:not([type=file])', 'Marina');
+    await p.click('text=Jogar contra o bot');
+    await p.click('text=Começar');
+    await p.waitForSelector('.score');
+    await until(() => p.evaluate(() => document.querySelectorAll('.power').length === 1 || /pensando/.test(document.querySelector('.status')?.textContent ?? '')), 'mesa pronta');
+    ok(true, 'e joga contra o bot sem internet');
+    await ctx.setOffline(false);
+    return [p];
+  },
   /** Telefone: cada queixa de quem jogou com o dedo, reproduzida com toques de verdade. */
   async toque(b) {
     const p = await player(b, 'Marina', { size: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
@@ -546,7 +752,8 @@ const args = process.argv.slice(2);
 if (args[0] === '--one') {
   // O parâmetro não aceita acento: um pedaço do título "Caçapa Rádio" basta.
   // O Playwright roda mudo; para medir a captura o som precisa existir, só que sem ir às caixas.
-  const b = await launch(['--auto-select-tab-capture-source-by-title=apa R', '--disable-audio-output'], { ignoreDefaultArgs: ['--mute-audio'] });
+  // O microfone de mentira do Chromium apita uma vez por segundo.
+  const b = await launch(['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-tab-capture-source-by-title=apa R', '--disable-audio-output'], { ignoreDefaultArgs: ['--mute-audio'] });
   let code = 0;
   try {
     const ps = await tests[args[1]](b);

@@ -50,7 +50,7 @@ export const peek = (p) => p.evaluate(() => {
   const s = window.cacapa.session.value, c = window.cacapa.ctrl.value;
   const st = s?.state.value;
   return st && {
-    me: s.id, host: st.host === s.id, epoch: st.epoch, rev: st.rev, phase: st.phase, seats: st.seats, queue: st.queue, names: Object.fromEntries(st.members.map((m) => [m.id, m.nick])),
+    me: s.id, host: st.host === s.id, epoch: st.epoch, rev: st.rev, phase: st.phase, seats: st.seats, mates: st.mates, queue: st.queue, format: st.config.format, cup: st.cup, up: st.match?.players, teams: st.match?.teams, names: Object.fromEntries(st.members.map((m) => [m.id, m.nick])),
     online: st.members.filter((m) => m.online).map((m) => m.nick), shotNo: st.match?.shotNo, paused: st.match?.pausedAt ?? null, turn: st.match?.players[st.match.game.turn], myTurn: c.myTurn,
     balls: JSON.stringify(st.match?.game.balls ?? null), anim: c.view.value?.animating, links: s.links.value, result: st.result, radio: st.radio, chat: st.chat.map((m) => m.text), pending: st.match?.game.pending, relays: s.relays.value,
   };
@@ -79,7 +79,7 @@ export async function synced(ps, what, ms = 30000) {
 export const drawn = (p) => p.evaluate(() => JSON.stringify([...window.cacapa.ctrl.value.stage.balls].map(([k, m]) => [k, +(m.mesh ?? m.group ?? m).position.x.toFixed(4), +(m.mesh ?? m.group ?? m).position.z.toFixed(4)]).sort((a, b) => a[0] - b[0])));
 /** Joga uma vez com os controles da tela (arrasta a força) por quem estiver na vez. */
 export async function play(ps, power = 0.6) {
-  const p = await until(async () => { for (const q of ps) { const v = await peek(q); if (v?.myTurn || (v?.pending && v.seats[v.pending.who] === v.me && !v.anim)) return q; } }, 'alguém na vez', 30000);
+  const p = await until(async () => { for (const q of ps) { const v = await peek(q); if (v?.myTurn || (v?.pending && v.up[v.pending.who] === v.me && !v.anim)) return q; } }, 'alguém na vez', 30000);
   const v = await peek(p);
   if (v.pending) { await p.click('.decide .choices button >> nth=0'); await until(async () => (await peek(p)).shotNo > v.shotNo, 'decisão aceita'); return play(ps, power); }
   await p.evaluate(() => { const c = window.cacapa.ctrl.value; if (document.querySelector('.ask-pocket')) c.choosePocket(0); });
