@@ -6,7 +6,8 @@ import { applyOption, applyShot, applyTimeout, checkShot, endGame, newGame, othe
 import type { BallPos } from '../physics/sim';
 
 export type BotLevel = 'iniciante' | 'boteco' | 'clube' | 'profissional';
-export type Guide = 'longa' | 'curta' | 'off';
+/** Quanto as linhas de mira mostram: tudo, só até o contato, ou nada. */
+export type Guide = 'completa' | 'parcial' | 'desligada';
 
 export interface Member {
   id: string;
@@ -114,7 +115,7 @@ export type RadioOp =
   | { o: 'ended'; id: string }
   | { o: 'error'; id: string; code: number };
 
-export const DEFAULT_CONFIG: Config = { mode: 'bola8', call: 'final', raceTo: 1, clock: 60, guide: 'longa', breakRule: 'alternate', radio: 'todos' };
+export const DEFAULT_CONFIG: Config = { mode: 'bola8', call: 'final', raceTo: 1, clock: 60, guide: 'parcial', breakRule: 'alternate', radio: 'todos' };
 export const CLAIM_AFTER = 45_000;
 export const AUTO_WO = 180_000;
 export const FRAME_PAUSE = 8_000;
@@ -353,7 +354,7 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
       const locked = s.phase === 'playing' || s.phase === 'frameEnd';
       const c = { ...s.config };
       if (p.radio === 'todos' || p.radio === 'anfitriao') c.radio = p.radio;
-      if (p.guide && ['longa', 'curta', 'off'].includes(p.guide) && !locked) c.guide = p.guide;
+      if (p.guide && ['completa', 'parcial', 'desligada'].includes(p.guide) && !locked) c.guide = p.guide;
       if (!locked) {
         if (p.mode && ['bola8', 'bola9', 'parimpar', 'brasileira'].includes(p.mode)) c.mode = p.mode;
         if (p.call && ['livre', 'final', 'todas'].includes(p.call)) c.call = p.call;

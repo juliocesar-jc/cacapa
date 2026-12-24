@@ -5,19 +5,29 @@ import { tableGeometry, type TableGeometry } from '../physics/table';
 import { ballTexture, blobTexture, caquinhoTexture, CLOTHS, wallTexture, woodTexture } from './textures';
 import { BACK, FRAME } from '../rules/cue';
 import { CABINET, ROOM, stepLoose, type Loose, type Solid } from './loose';
+import { AimDisc, AimLine, type Pt } from './aimline';
 import { buildTable } from './table';
 
 export type CamMode = 'mira' | 'topo' | 'livre';
 export interface GuideView {
-  path: { x: number; y: number }[];
-  ghost: { x: number; y: number } | null;
-  object: [number, number, number, number] | null;
-  after: [number, number, number, number] | null;
+  /** Caminho da branca até o contato. */
+  path: Pt[];
+  /** O caminho continua além do que é mostrado: dissolve a ponta. */
+  open: boolean;
+  /** Branca no instante do contato. */
+  ghost: Pt | null;
+  /** Bola visada, para o destaque. */
+  target: Pt | null;
+  object: [Pt, Pt] | null;
+  after: [Pt, Pt] | null;
   legal: boolean;
+  /** Mira de outra pessoa: mais discreta. */
+  dim: boolean;
 }
 export interface CueView { x: number; y: number; dx: number; dy: number; el: number; a: number; b: number; pull: number; visible: boolean }
 
 const FLOOR = ROOM.floor;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const P = (x: number, y: number, z: number, o = new THREE.Vector3()) => o.set(x, z, -y);
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt));
 
@@ -50,8 +60,9 @@ export class Stage {
   private spots: THREE.SpotLight[] = [];
   private cue = new THREE.Group();
   private guide = new THREE.Group();
-  private ribbons: THREE.Mesh[] = [];
-  private ghost: THREE.Mesh;
+  private lines = { path: new AimLine(), object: new AimLine(), after: new AimLine() };
+  private ghost = new AimDisc(true);
+  private halo = new AimDisc(false);
   private targetRing: THREE.Mesh;
   private markers: THREE.Mesh[] = [];
   private handDisc: THREE.Mesh;
@@ -81,17 +92,11 @@ export class Stage {
     this.scene.add(this.guide);
 
     const flat = (color: string, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, toneMapped: false });
-    for (let i = 0; i < 3; i++) {
-      const m = new THREE.Mesh(new THREE.BufferGeometry(), flat('#fff6df', i === 0 ? 0.75 : 0.6));
-      m.renderOrder = 2;
-      m.frustumCulled = false;
-      this.ribbons.push(m);
-      this.guide.add(m);
-    }
-    this.ghost = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48), flat('#fff6df', 0.9));
+    this.guide.add(this.lines.path.mesh, this.lines.object.mesh, this.lines.after.mesh, this.ghost.mesh, this.halo.mesh);
+    this.guide.visible = false;
     this.targetRing = new THREE.Mesh(new THREE.RingGeometry(1.12, 1.28, 48), flat('#ffc845', 0.95));
     this.handDisc = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.5, 48), flat('#fff6df', 0.8));
-    for (const m of [this.ghost, this.targetRing, this.handDisc]) {
+    for (const m of [this.targetRing, this.handDisc]) {
       m.rotation.x = -Math.PI / 2;
       m.renderOrder = 3;
       m.visible = false;
@@ -401,42 +406,21 @@ export class Stage {
     this.cue.lookAt(P(x - ce * c.dx, y - ce * c.dy, z + se));
   }
 
-  private ribbon(m: THREE.Mesh, pts: { x: number; y: number }[], w: number, fade: boolean) {
-    m.visible = pts.length > 1;
-    if (!m.visible) return;
-    const pos: number[] = [], idx: number[] = [], col: number[] = [];
-    pts.forEach((p, i) => {
-      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-      const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      const nx = (-(b.y - a.y) / l) * w, ny = ((b.x - a.x) / l) * w;
-      pos.push(p.x + nx, 0.0016, -(p.y + ny), p.x - nx, 0.0016, -(p.y - ny));
-      const al = fade ? 1 - i / (pts.length - 1) : 1;
-      col.push(1, 1, 1, al, 1, 1, 1, al);
-      if (i) { const k = i * 2; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); }
-    });
-    const g = m.geometry;
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
-    g.setIndex(idx);
-    const mat = m.material as THREE.MeshBasicMaterial;
-    mat.vertexColors = true;
-    mat.side = THREE.DoubleSide;
-  }
-
   setGuide(v: GuideView | null) {
     this.guide.visible = !!v;
-    this.ghost.visible = !!v?.ghost;
     if (!v) return;
-    const color = v.legal ? '#fff6df' : '#ff7a5c';
-    for (const m of [...this.ribbons, this.ghost]) (m.material as THREE.MeshBasicMaterial).color.set(color);
-    this.ribbon(this.ribbons[0], v.path, 0.0017, false);
-    const seg = (s: [number, number, number, number] | null) => (s ? Array.from({ length: 9 }, (_, i) => ({ x: s[0] + ((s[2] - s[0]) * i) / 8, y: s[1] + ((s[3] - s[1]) * i) / 8 })) : []);
-    this.ribbon(this.ribbons[1], seg(v.object), 0.0024, true);
-    this.ribbon(this.ribbons[2], seg(v.after), 0.0013, true);
-    if (v.ghost) {
-      this.ghost.position.set(v.ghost.x, 0.0018, -v.ghost.y);
-      this.ghost.scale.setScalar(this.g.spec.R);
-    }
+    const color = v.legal ? '#fff3d6' : '#ff6a4d', k = v.dim ? 0.5 : 1;
+    // Falta aparece também na forma (tracejado), não só na cor.
+    const dash = v.legal ? 0 : 0.034;
+    const { path, object, after } = this.lines;
+    path.draw(v.path, color, { px: 6.5, opacity: 0.95 * k, head: 0.05, tail: v.open ? 0.45 : 0.004, taper: false, dash });
+    const seg = (l: [Pt, Pt]) => Array.from({ length: 7 }, (_, i) => ({ x: l[0].x + ((l[1].x - l[0].x) * i) / 6, y: l[0].y + ((l[1].y - l[0].y) * i) / 6 }));
+    if (v.object) object.draw(seg(v.object), v.legal ? '#ffd56a' : color, { px: 8, opacity: k, head: 0.004, tail: 0.6 * Math.hypot(v.object[1].x - v.object[0].x, v.object[1].y - v.object[0].y), taper: true, dash });
+    else object.hide();
+    if (v.after) after.draw(seg(v.after), '#bfe3f2', { px: 5.5, opacity: 0.7 * k, head: 0.004, tail: 0.12, taper: true, dash: 0.02 });
+    else after.hide();
+    this.ghost.show(v.ghost, this.g.spec.R, color, k);
+    this.halo.show(v.target, this.g.spec.R, v.legal ? '#ffd56a' : color, k);
   }
 
   setTargetRing(id: number | null) {
@@ -569,6 +553,7 @@ export class Stage {
 
   render(dt: number) {
     this.updateLoose(dt);
+    if (this.guide.visible) for (const l of Object.values(this.lines)) l.frame(calm.matches ? 0 : this.clock, this.canvas.clientHeight || 1);
     this.renderer.render(this.scene, this.camera);
     // Qualidade automática: cai um nível se ficar abaixo de ~40 fps por alguns segundos.
     if (!this.auto || document.hidden || dt > 0.25) return;

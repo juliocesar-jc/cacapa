@@ -71,7 +71,7 @@ export function Lobby({ s }: { s: Session }) {
         <dl class="opts">
           <dt>Vence quem fizer</dt><dd><Pick label="Partidas" value={c.raceTo} options={[[1, '1'], [2, '2'], [3, '3'], [5, '5'], [7, '7']]} onPick={(v) => set({ raceTo: v })} /></dd>
           <dt>Tempo por tacada</dt><dd><Pick label="Tempo" value={c.clock} options={[[0, 'Livre'], [30, '30 s'], [45, '45 s'], [60, '60 s'], [90, '90 s']]} onPick={(v) => set({ clock: v })} /></dd>
-          <dt>Linha de mira</dt><dd><Pick<Guide> label="Mira" value={c.guide} options={[['longa', 'Completa'], ['curta', 'Só o contato'], ['off', 'Sem ajuda']]} onPick={(v) => set({ guide: v })} /></dd>
+          <dt>Linha de mira</dt><dd><Pick<Guide> label="Mira" value={c.guide} options={[['completa', 'Completa'], ['parcial', 'Parcial'], ['desligada', 'Desligada']]} onPick={(v) => set({ guide: v })} /></dd>
           {groups && <><dt>Cantar caçapa</dt><dd><Pick<CallMode> label="Cantar" value={c.call} options={[['livre', 'Não'], ['final', `Só na ${last}`], ['todas', 'Sempre']]} onPick={(v) => set({ call: v })} /></dd></>}
           {c.raceTo > 1 && <><dt>Próxima saída</dt><dd><Pick label="Saída" value={c.breakRule} options={[['alternate', 'Alternada'], ['winner', 'Do vencedor']]} onPick={(v) => set({ breakRule: v })} /></dd></>}
         </dl>
