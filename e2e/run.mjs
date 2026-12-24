@@ -5,6 +5,8 @@
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import jsQR from 'jsqr';
+import { aim, scene } from './cena.mjs';
 import { drawn, launch, OUT, peek, play, player, synced, table, until } from './lib.mjs';
 
 const ok = (c, t) => { if (!c) throw new Error('falhou: ' + t); console.log('  ok', t); };
@@ -275,8 +277,15 @@ const tests = {
     const p = await player(b, 'Marina', { size: { width: 1360, height: 800 } });
     await p.click('text=Jogar contra o bot');
     const box = async (t) => p.locator(`.lobby footer button:has-text("${t}")`).boundingBox();
-    const [go, inv] = [await box('Começar'), await box('Copiar convite')];
+    const [go, inv] = [await box('Começar'), await box('Convidar')];
     ok(go.height === inv.height && go.width === inv.width && go.y < inv.y, 'Começar em cima, convite embaixo, mesma altura');
+    await p.click('.lobby footer >> text=Convidar');
+    await p.waitForSelector('dialog[open] .qr');
+    const png = (await p.locator('.qr').screenshot()).toString('base64');
+    const px = await p.evaluate(async (b64) => { const i = new Image(); i.src = 'data:image/png;base64,' + b64; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); return { w: i.width, h: i.height, d: [...g.getImageData(0, 0, i.width, i.height).data] }; }, png);
+    const read = jsQR(Uint8ClampedArray.from(px.d), px.w, px.h)?.data;
+    ok(read === (await p.evaluate(() => location.href)), 'QR code na tela leva à mesa: ' + read);
+    await p.keyboard.press('Escape');
     ok((await p.locator('.opts .ask').count()) >= 4, 'cada regra tem botão de explicação');
     await p.click('[aria-label="Explicar: Linhas de mira"]');
     await p.waitForSelector('.more:has-text("Parcial")');
@@ -312,6 +321,124 @@ const tests = {
     await p.keyboard.press('?');
     await p.waitForSelector('dialog[open] >> text=Como jogar');
     ok(true, 'ajuda abre com ?');
+    return [p];
+  },
+  /** Telefone: cada queixa de quem jogou com o dedo, reproduzida com toques de verdade. */
+  async toque(b) {
+    const p = await player(b, 'Marina', { size: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
+    await scene(p, 'Parcial');
+    await aim(p, 0.24, 0.085);
+    const cdp = await p.context().newCDPSession(p);
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+    const drag = async (x, y, dx, dy, n, ms, end = true) => { await touch('touchStart', [[x, y]]); for (let i = 1; i <= n; i++) { await touch('touchMove', [[x + (dx * i) / n, y + (dy * i) / n]]); await p.waitForTimeout(ms / n); } if (end) await touch('touchEnd', []); };
+    const get = () => p.evaluate(() => { const c = window.cacapa.ctrl.value, s = c.stage; return { a: (Math.atan2(c.dy, c.dx) * 180) / Math.PI, pitch: s.pitch, dist: s.dist, zoom: s.topZoom, cam: c.cam.value }; });
+    const turn = (u, v) => { let d = v.a - u.a; d -= 360 * Math.round(d / 360); return d; };
+    const settle = () => p.waitForTimeout(500);
+    await p.waitForTimeout(1200);
+    let was = await get();
+    for (const [x, y] of [[195, 560], [120, 540], [100, 330], [250, 400]]) { await touch('touchStart', [[x, y]]); await touch('touchEnd', []); await settle(); }
+    ok(Math.abs(turn(was, await get())) < 1e-6, 'toque no pano ou no taco não mexe na mira');
+    await drag(150, 480, 2, 90, 9, 200); await settle();
+    let now = await get();
+    ok(now.pitch === was.pitch && now.dist === was.dist, 'arrastar para mirar não inclina a câmera');
+    was = await get(); await drag(120, 480, 60, 0, 60, 2600); await settle(); now = await get();
+    ok(Math.abs(turn(was, now)) > 0.5 && Math.abs(turn(was, now)) < 4, `60 px devagar giram ${Math.abs(turn(was, now)).toFixed(2)}°`);
+    was = await get(); await drag(60, 480, 260, 0, 8, 130); await settle(); now = await get();
+    ok(Math.abs(turn(was, now)) > 25, `260 px rápido giram ${Math.abs(turn(was, now)).toFixed(0)}°`);
+    // Tremor ao soltar: 3 px nos últimos milissegundos não contam.
+    await touch('touchStart', [[120, 480]]); for (let i = 1; i <= 10; i++) { await touch('touchMove', [[120 + i * 4, 480]]); await p.waitForTimeout(25); }
+    await p.waitForTimeout(250); await touch('touchMove', [[160.5, 480]]); const calm = await get(); await touch('touchMove', [[163, 481]]); await touch('touchEnd', []); await settle();
+    ok(Math.abs(turn(calm, await get())) < 0.02, 'soltar o dedo não desloca a mira');
+    // Tocar numa bola aponta para ela.
+    await aim(p, 0.24, 0.085); await p.waitForTimeout(900);
+    const at = await p.evaluate(() => { const c = window.cacapa.ctrl.value, q = c.balls.find((x) => x.id === 14), s = c.stage.project(q.x, q.y); return [s.x, s.y, (Math.atan2(q.y - c.cue.y, q.x - c.cue.x) * 180) / Math.PI]; });
+    await touch('touchStart', [[at[0] + 9, at[1] + 9]]); await touch('touchEnd', []); await p.waitForTimeout(1500);
+    ok(Math.abs(turn({ a: at[2] }, await get())) < 0.01, 'tocar perto de uma bola aponta para ela');
+    // Mão na força: outro dedo na mesa não faz nada, e raspão não taca.
+    was = await get();
+    const t = await p.locator('.power .track').boundingBox(), x = t.x + 25, y = t.y + 25;
+    await touch('touchStart', [[x, y]]); await touch('touchMove', [[x, y + 90]]); await touch('touchStart', [[x, y + 90], [120, 400]]); await touch('touchMove', [[x, y + 90], [190, 430]]);
+    ok(Math.abs(turn(was, await get())) < 1e-6, 'outro dedo não estraga a mira ao puxar a força');
+    ok(await p.evaluate(() => document.querySelector('.room').classList.contains('pulling')), 'interface sai da frente ao puxar');
+    await touch('touchMove', [[x, y + 4], [190, 430]]); await touch('touchEnd', []); await settle();
+    ok((await p.evaluate(() => window.cacapa.ctrl.value.myTurn && window.cacapa.ctrl.value.power.value === 0)), 'voltar ao topo cancela');
+    // Trocar de câmera a 60 quadros por segundo: nenhum quadro pode dar um tranco.
+    const jumps = await p.evaluate(async () => {
+      const st = window.cacapa.ctrl.value.stage, cam = st.camera, real = st.updateCamera.bind(st), out = [];
+      st.updateCamera = () => {};
+      for (let k = 0; k < 4; k++) {
+        const was = st.camMode;
+        document.querySelector('.cams button').click();
+        for (let i = 0; i < 60 && st.camMode === was; i++) await new Promise((r) => setTimeout(r, 50));
+        let lq = cam.quaternion.clone(), most = 0, total = 0;
+        for (let i = 0; i < 90; i++) { real(1 / 60); const g = (lq.angleTo(cam.quaternion) * 180) / Math.PI; most = Math.max(most, g); total += g; lq = cam.quaternion.clone(); }
+        out.push([+most.toFixed(1), Math.round(total)]);
+      }
+      delete st.updateCamera;
+      return out;
+    });
+    ok(jumps.every(([m, tot]) => tot > 30 && m < 12), 'troca de câmera sem tranco, maior giro por quadro e total: ' + JSON.stringify(jumps));
+    // De cima: mesa em pé, pinça aproxima e o zoom não sobra para a próxima tacada.
+    await p.click('.cams button'); await p.waitForTimeout(1500);
+    const box = await p.evaluate(() => { const c = window.cacapa.ctrl.value.stage, g = c.g.pockets.map((q) => c.project(q.x, q.y)); const xs = g.map((q) => q.x), ys = g.map((q) => q.y); return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys), top: Math.min(...ys), left: Math.min(...xs), right: Math.max(...xs), bottom: Math.max(...ys) }; });
+    ok(box.h > box.w * 1.8 && box.h > 400, `mesa em pé com ${Math.round(box.h)} px de comprimento`);
+    const hud = await p.evaluate(() => ['.score', '.top', '.cams', '.power', '.spin', '.fine'].map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [q, r.left, r.top, r.right, r.bottom]; }));
+    for (const [q, l, tt, rr, bb] of hud) if (l < box.right + 4 && rr > box.left - 4 && tt < box.bottom + 4 && bb > box.top - 4) throw new Error('falhou: ' + q + ' cobre a mesa');
+    ok(true, 'nada cobre a mesa vista de cima');
+    was = await get();
+    await touch('touchStart', [[120, 300]]); await touch('touchStart', [[120, 300], [200, 300]]); for (let i = 1; i <= 6; i++) { await touch('touchMove', [[120 - i * 9, 300], [200 + i * 9, 300]]); await p.waitForTimeout(20); } await touch('touchEnd', []);
+    now = await get();
+    ok(now.zoom > 1.8 && Math.abs(turn(was, now)) < 1e-6, 'pinça aproxima sem mexer na mira');
+    await p.screenshot({ path: OUT + 'pinca.png' });
+    await play([p], 0.2);
+    await until(async () => !(await peek(p)).anim, 'bolas param', 40000);
+    ok((await get()).zoom === 1, 'zoom volta ao normal');
+    // Alvos do dedo.
+    const small = await p.evaluate(() => { document.querySelector('.menu-btn').click(); return new Promise((r) => setTimeout(() => r([...document.querySelectorAll('.room button')].map((q) => [q.getAttribute('aria-label') ?? q.textContent, q.getBoundingClientRect()]).filter(([, q]) => q.width && (q.width < 43.5 || q.height < 43.5)).map(([n]) => n)), 300)); });
+    ok(!small.length, 'todo botão tem pelo menos 44 px ' + small);
+    // Girar o aparelho no meio do jogo.
+    await p.keyboard.press('Escape'); await p.setViewportSize({ width: 844, height: 390 }); await p.waitForTimeout(800);
+    const out = await p.evaluate(() => [...document.querySelectorAll('.score, .top, .power, .spin, .fine, .cams')].filter((q) => { const r = q.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight; }).map((q) => q.className));
+    ok(!out.length, 'deitado, tudo cabe na tela ' + out);
+    return [p];
+  },
+  /** Vibração: confirma o que a mão faz e fica quieta no resto. */
+  async vibra(b) {
+    const p = await player(b, 'Marina', { size: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
+    await p.evaluate(() => { window.pulsos = []; navigator.vibrate = (v) => { window.pulsos.push([].concat(v).join('-')); return true; }; });
+    const take = () => p.evaluate(() => window.pulsos.splice(0));
+    await scene(p, 'Parcial');
+    await aim(p, 0.24, 0.085);
+    await p.waitForTimeout(1200);
+    await take();
+    await p.waitForTimeout(1500);
+    ok(!(await take()).length, 'parado não vibra');
+    const cdp = await p.context().newCDPSession(p);
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+    const t = await p.locator('.power .track').boundingBox(), x = t.x + 25, y = t.y + 25;
+    const pull = async (to) => { await touch('touchStart', [[x, y]]); for (let i = 1; i <= 12; i++) { await touch('touchMove', [[x, y + (to * i) / 12]]); await p.waitForTimeout(40); } };
+    await pull(t.height * 1.2);
+    let v = await take();
+    ok(v.includes('22') && v.filter((q) => q === '8').length >= 2 && v.length <= 5, 'puxar marca os degraus e o máximo: ' + v.join(' '));
+    await touch('touchMove', [[x, y]]);
+    await touch('touchEnd', []);
+    v = await take();
+    ok(v.at(-1) === '10-40-10', 'voltar ao topo avisa que cancelou: ' + v.join(' '));
+    await pull(t.height * 0.4);
+    await take();
+    const no = (await peek(p)).shotNo;
+    await touch('touchEnd', []);
+    await until(async () => (await peek(p)).shotNo > no || (await peek(p)).anim, 'tacada sai', 15000);
+    v = await take();
+    ok(/^\d+$/.test(v[0]) && +v[0] >= 12 && +v[0] <= 40, 'a batida vibra uma vez: ' + v.join(' '));
+    // Desligada nos ajustes, nada passa.
+    await p.click('.menu-btn');
+    await p.click('.menu >> text=Ajustes');
+    await p.click('text=Vibrar nos momentos da jogada');
+    await until(async () => !(await peek(p)).anim, 'bolas param', 40000);
+    await take();
+    await p.waitForTimeout(6000);
+    ok(!(await take()).length, 'desligada nos ajustes, não vibra');
     return [p];
   },
   /** Os quatro jogos rodando sozinhos: nada pode travar nem dar erro. */
