@@ -5,6 +5,7 @@ import type { Session } from '../room/session';
 import { member, type BotLevel, type Config } from '../room/state';
 import { Avatar, Icon, Pick } from './bits';
 import { tip } from './controls';
+import { CuePick, TablePick } from './look';
 import { Leave } from './motion';
 import { BOTS, botTag, GUIDES, MODES, OPTIONS } from './text';
 
@@ -96,6 +97,7 @@ export function Lobby({ s, onRules, onInvite }: { s: Session; onRules: () => voi
             {c.raceTo > 1 && <Option k="breakRule" open={open}><Pick label="Próxima saída" disabled={off} value={c.breakRule} options={[['alternate', 'Alternada', 'Cada um sai uma vez'], ['winner', 'Do vencedor', 'Quem ganhou sai de novo']]} onPick={(v) => set({ breakRule: v })} /></Option>}
           </div>
         </section>
+        <section class="setup looks"><CuePick onPick={() => s.updateProfile()} /><TablePick s={s} /></section>
       </div>
       <footer>
         {seated || host ? <button class={full ? 'primary' : ''} disabled={!full} onClick={() => s.dispatch({ t: 'start' })}>{full ? 'Começar' : 'Falta um jogador'}</button>

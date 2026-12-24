@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import type { Mode } from '../rules';
 import { tableOf } from '../rules';
 import { tableGeometry, type TableGeometry } from '../physics/table';
-import { ballTexture, blobTexture, caquinhoTexture, CLOTHS, wallTexture, woodTexture } from './textures';
+import { ballTexture, blobTexture, woodTexture } from './textures';
+import { MOODS, neonSign } from './halls';
+import type { Cloth, Hall } from './look';
 import { BACK, FRAME } from '../rules/cue';
 import { Cue, type CueStyle, type CueView } from './cue';
 import type { Ear } from '../audio/sfx';
@@ -11,7 +13,7 @@ import type { GuideView, Pt } from '../game/guide';
 import { addGlow, AimGuide, PULSE, type Glow } from './aimline';
 import { buildTable } from './table';
 
-export type CamMode = 'mira' | 'topo' | 'livre';
+export type CamMode = 'mira' | 'topo' | 'livre' | 'filme';
 
 const FLOOR = ROOM.floor;
 const GOOD = '#fff8ea', WRONG = '#ff7a5c';
@@ -34,6 +36,8 @@ export class Stage {
   camMode: CamMode = 'topo';
   pitch = 0.3; dist = 0.66;
   orbit = { yaw: 0.7, pitch: 0.55, dist: 2.7 };
+  /** Câmera do replay: olha para (x, y, z) a partir de um lado. */
+  film = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0.35, dist: 1.2 };
   /** Zoom e deslocamento da vista de cima (metros). Voltam ao normal a cada tacada. */
   private topZoom = 1;
   private topPan = { x: 0, y: 0 };
@@ -103,6 +107,7 @@ export class Stage {
       m.visible = false;
       this.scene.add(m);
     }
+    this.setHall('boteco');
     this.setTable('bola8', 'verde');
     this.resize();
   }
@@ -110,14 +115,14 @@ export class Stage {
   /* -------------------------------------------------------------- cenário */
 
   private buildRoom() {
-    const caq = caquinhoTexture();
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(9, 7.4), new THREE.MeshStandardMaterial({ color: '#8d7f78', map: caq.map, roughnessMap: caq.rough, roughness: 1 }));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(9, 7.4), this.floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = FLOOR;
     floor.receiveShadow = true;
     this.scene.add(floor);
     const wall = (w: number, x: number, z: number, ry: number) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 3), new THREE.MeshStandardMaterial({ color: '#b5aca0', map: wallTexture(w / 1.4), roughness: 0.75 }));
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 3), new THREE.MeshStandardMaterial({ roughness: 0.75 }));
+      this.walls.push({ m: m.material, repeat: w / 1.4 });
       m.position.set(x, FLOOR + 1.5, z);
       m.rotation.y = ry;
       m.receiveShadow = true;
@@ -189,6 +194,36 @@ export class Stage {
     t.needsUpdate = true;
   }
 
+  private floorMat = new THREE.MeshStandardMaterial();
+  private walls: { m: THREE.MeshStandardMaterial; repeat: number }[] = [];
+  private sky = new THREE.HemisphereLight();
+  private shade = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.2, side: THREE.DoubleSide });
+  private amber = new THREE.PointLight('#fff', 1, 5, 1.8);
+  private teal = new THREE.PointLight('#fff', 1, 6, 1.7);
+  private neon: THREE.Group | null = null;
+  private hall: Hall | null = null;
+
+  /** Troca o salão em volta da mesa. As texturas do anterior são soltas. */
+  setHall(h: Hall) {
+    if (h === this.hall) return;
+    this.hall = h;
+    const m = MOODS[h], f = m.floor(), F = this.floorMat;
+    F.map?.dispose(); F.roughnessMap?.dispose();
+    F.map = f.map; F.roughnessMap = f.rough; F.color.set(f.color); F.roughness = f.roughness; F.needsUpdate = true;
+    for (const w of this.walls) { w.m.map?.dispose(); w.m.map = m.wall(w.repeat); w.m.color.set(m.wallColor); w.m.needsUpdate = true; }
+    this.amber.color.set(m.warm[0]); this.amber.intensity = m.warm[1];
+    this.teal.color.set(m.cool[0]); this.teal.intensity = m.cool[1];
+    this.sky.color.set(m.sky); this.sky.groundColor.set(m.ground); this.sky.intensity = m.fill;
+    this.shade.color.set(m.shade);
+    for (const l of this.spots) l.color.set(m.lamp);
+    this.fogColor = m.fog;
+    this.scene.background = new THREE.Color(m.fog);
+    this.scene.fog?.color.set(m.fog);
+    if (m.neon && !this.neon) this.scene.add((this.neon = neonSign(FLOOR)));
+    if (this.neon) this.neon.visible = m.neon;
+  }
+  private fogColor = '#0d0906';
+
   private buildLights() {
     // Ambiente próprio para os reflexos: sala escura com três luminárias.
     const env = new THREE.Scene();
@@ -211,8 +246,8 @@ export class Stage {
     this.scene.environmentIntensity = 0.55;
     pm.dispose();
 
-    this.scene.add(new THREE.HemisphereLight('#ffdcae', '#3a1c10', 0.3));
-    const shade = new THREE.MeshStandardMaterial({ color: '#14402c', roughness: 0.35, metalness: 0.2, side: THREE.DoubleSide });
+    this.scene.add(this.sky);
+    const shade = this.shade;
     const bulb = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.1, 2) });
     const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 2.2, 12), new THREE.MeshStandardMaterial({ color: '#b08a45', metalness: 0.9, roughness: 0.3 }));
     bar.rotation.z = Math.PI / 2;
@@ -239,14 +274,13 @@ export class Stage {
       this.scene.add(l, l.target);
     }
     this.scene.add(this.lamp);
-    const amber = new THREE.PointLight('#ff9a3c', 3.2, 5, 1.8);
+    const { amber, teal } = this;
     amber.position.set(2.5, 0.7, -2.5);
-    const teal = new THREE.PointLight('#5fb7c9', 2.2, 6, 1.7);
     teal.position.set(-3.4, 1.2, -2.6);
     this.scene.add(amber, teal);
   }
 
-  setTable(mode: Mode, cloth: keyof typeof CLOTHS) {
+  setTable(mode: Mode, cloth: Cloth) {
     const kind = tableOf(mode);
     const key = kind + cloth;
     this.mode = mode;
@@ -349,8 +383,12 @@ export class Stage {
     this.place(id, o.x, o.y, o.z, false);
   }
 
+  /** Ritmo do tempo na cena: abaixo de 1 na câmera lenta do replay. */
+  tempo = 1;
+
   private updateLoose(dt: number) {
     if (!this.loose.length) return;
+    dt *= this.tempo;
     const { L, W, noseH } = this.g.spec;
     const solids: Solid[] = [{ x: 0, y: 0, hx: L / 2 + FRAME, hy: W / 2 + FRAME, top: noseH + 0.006 }, CABINET];
     this.loose = this.loose.filter(({ b, mesh }) => {
@@ -499,10 +537,15 @@ export class Stage {
       let down = near - Math.atan(0.24 * free * T);
       down = lerp(Math.max(near - Math.atan(0.74 * free * T), Math.min(down, away + Math.atan(0.8 * free * T))), near, n);
       P(x - dx * (back - Math.cos(down)), y - dy * (back - Math.cos(down)), z - Math.sin(down), look);
+    } else if (this.camMode === 'filme') {
+      const f = this.film, c = Math.cos(f.pitch) * f.dist * (w < h ? 1.45 : 1);
+      P(f.x + Math.cos(f.yaw) * c, f.y + Math.sin(f.yaw) * c, f.z + Math.sin(f.pitch) * f.dist * (w < h ? 1.45 : 1), pos);
+      P(f.x, f.y, f.z, look);
     } else {
       const o = this.orbit;
-      const c = Math.cos(o.pitch) * o.dist;
-      pos.set(Math.cos(o.yaw) * c, Math.sin(o.pitch) * o.dist, Math.sin(o.yaw) * c);
+      // Em pé, a mesa é larga demais para a tela: recua.
+      const d = o.dist * (w < h ? 1.3 : 1), c = Math.cos(o.pitch) * d;
+      pos.set(Math.cos(o.yaw) * c, Math.sin(o.pitch) * d, Math.sin(o.yaw) * c);
     }
     pos.x = THREE.MathUtils.clamp(pos.x, -4.2, 4.2);
     pos.z = THREE.MathUtils.clamp(pos.z, -3.4, 3.4);
@@ -512,7 +555,7 @@ export class Stage {
       this.lastMode = this.camMode;
       this.snap = true;
     }
-    const k = this.camMode === 'mira' ? 18 : 9;
+    const k = this.camMode === 'mira' ? 18 : this.camMode === 'filme' ? 4.5 : 9;
     if (this.snap) { this.camPos.copy(pos); this.camLook.copy(look); this.snap = false; } else {
       for (const a of ['x', 'y', 'z'] as const) {
         this.camPos[a] = damp(this.camPos[a], pos[a], k, dt);
@@ -540,7 +583,7 @@ export class Stage {
     this.camera.setViewOffset(w, h, ox, oy, w, h);
     this.camera.updateMatrixWorld();
     this.lamp.visible = this.camera.position.y < 1.05;
-    this.scene.fog = this.camera.position.y > 2.2 ? null : (this.scene.fog ?? new THREE.Fog('#0d0906', 4.5, 9));
+    this.scene.fog = this.camera.position.y > 2.2 ? null : (this.scene.fog ?? new THREE.Fog(this.fogColor, 4.5, 9));
   }
   private offset: Pt | null = null;
 

@@ -9,11 +9,13 @@ import {
 } from '../rules';
 import { powerOf, speedOf } from '../rules/cue';
 import type { Session } from '../room/session';
-import { settings } from '../room/profile';
+import { profile, settings } from '../room/profile';
 import { sfx, type Ear } from '../audio/sfx';
 import { radioLevel, radioPlaying, setListener } from '../radio/player';
 import { member } from '../room/state';
-import type { CueStyle } from '../render/cue';
+import type { Cloth, CueStyle, Hall } from '../render/look';
+import { trickOf, type Trick } from '../ai/magic';
+import { cutOf, makeClip, pace, type Clip, type Cut } from './clip';
 import { Stage, type CamMode } from '../render/stage';
 import { stepFall, type Falling } from './fall';
 import { aimGuide } from './guide';
@@ -30,6 +32,8 @@ interface Anim {
   /** Saíram da mesa: quem as desenha agora é o chão da sala. */
   gone: Set<number>;
   power: number; local: boolean;
+  /** Replay: montagem e taco de quem jogou. */
+  film?: { cut: Cut; cue: CueStyle };
 }
 
 type Kind = 'aim' | 'cue' | 'orbit';
@@ -65,6 +69,11 @@ export class Controller {
   readonly pulling = signal(false);
   /** Já mirou alguma vez nesta visita: a dica inicial não volta. */
   readonly learned = signal(false);
+  /** Lance sendo revisto. A partida de verdade espera atrás. */
+  readonly film = signal<Clip | null>(null);
+  readonly filmSlow = signal(true);
+  readonly filmEnded = signal(false);
+  private back: { balls: BallPos[]; dx: number; dy: number; cam: CamMode; shotNo: number | undefined; cups: number[] } | null = null;
   /** Primeira bola na linha de mira. */
   readonly target = signal<number | null>(null);
 
@@ -107,7 +116,6 @@ export class Controller {
     this.off.push(effect(() => {
       this.stage.setQuality(settings.value.quality);
     }));
-    this.off.push(effect(() => { void settings.value.cloth; this.preview = ''; if (this.mode) this.stage.setTable(this.mode, settings.value.cloth); this.redrawAll(); }));
     const loop = (t: number) => {
       this.raf = requestAnimationFrame(loop);
       const dt = Math.min(0.1, (t - this.last) / 1000 || 0.016);
@@ -121,6 +129,9 @@ export class Controller {
 
   /** Troca de sala (ou volta para a tela inicial) sem recriar a cena. */
   setSession(s: Session) {
+    this.film.value = null;
+    this.reel.value = [];
+    this.back = null;
     this.session = s;
     this.view.value = null;
     this.anim = null;
@@ -144,7 +155,7 @@ export class Controller {
   /** Posso mirar e tacar agora? */
   get myTurn(): boolean {
     const v = this.view.value, s = this.session.state.value;
-    return !!v && !v.animating && !!s && s.phase === 'playing' && v.game.phase !== 'over' && !v.game.pending && v.game.turn === this.mySide && s.match?.pausedAt === null;
+    return !this.film.value && !!v && !v.animating && !!s && s.phase === 'playing' && v.game.phase !== 'over' && !v.game.pending && v.game.turn === this.mySide && s.match?.pausedAt === null;
   }
   get elevation() { return Math.max(this.elev.value, this.minElev.value); }
 
@@ -159,6 +170,11 @@ export class Controller {
   private sync() {
     const s = this.session.state.value;
     const m = s?.match;
+    if (this.film.value) {
+      // O que acontecer na mesa espera o replay fechar. Só o relógio da minha vez interrompe.
+      const w = this.waiting();
+      if (w === 'minha' && m?.deadline && m.deadline - this.session.now() < 20_000) this.closeFilm(); else return;
+    }
     if (!s || !m) {
       if (this.view.value) { this.view.value = null; this.anim = null; this.preview = ''; }
       this.showPreview(s?.config.mode ?? 'bola8');
@@ -185,11 +201,19 @@ export class Controller {
     this.settle();
   }
 
-  private ensureTable(mode: Mode) {
-    if (this.mode !== mode) {
-      this.mode = mode;
-      this.stage.setTable(mode, settings.value.cloth);
-    }
+  private look = '';
+  private ensureTable(mode: Mode, cloth?: Cloth, hall?: Hall) {
+    const c = this.session.state.value?.config;
+    cloth ??= c?.cloth ?? settings.value.cloth;
+    hall ??= c?.hall ?? settings.value.hall;
+    const look = `${mode}/${cloth}/${hall}`;
+    if (this.look === look) return;
+    this.look = look;
+    this.mode = mode;
+    this.preview = '';
+    this.stage.setHall(hall);
+    this.stage.setTable(mode, cloth);
+    this.redrawAll();
   }
 
   private showPreview(mode: Mode) {
@@ -295,7 +319,88 @@ export class Controller {
       this.stage.orbit = { yaw: Math.atan2(this.dy, -this.dx), pitch: 0.5, dist: 2.7 };
     }
     this.cam.value = c;
+    if (this.film.value) return;
     if (user) { if (this.myTurn) this.aimCam = c; else this.watchCam = c; }
+  }
+
+  /* --------------------------------------------------------------- replay */
+
+  /** Mostra um lance gravado. No meio de uma partida, só com as bolas paradas. */
+  showFilm(clip: Clip): boolean {
+    if (this.anim && !this.anim.film) return false;
+    const again = !!this.film.value;
+    if (!again) this.back = { balls: this.balls.map((b) => ({ ...b })), dx: this.dx, dy: this.dy, cam: this.cam.value, shotNo: this.session.state.value?.match?.shotNo, cups: [...this.cups] };
+    this.anim = null;
+    this.film.value = clip;
+    this.filmEnded.value = false;
+    this.ensureTable(clip.mode, clip.cloth, clip.hall);
+    this.stage.clearLoose();
+    this.stage.prepareCue(clip.cue);
+    this.startAnim(-1, clip.balls, clip.shot, 0, 0, false);
+    const cut = cutOf(this.anim!.sim);
+    this.anim!.film = { cut, cue: clip.cue };
+    this.anim!.t = -0.55;
+    if (!again) this.cam.value = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'topo' : 'filme';
+    this.direct(0, true);
+    return true;
+  }
+
+  /** O que a partida de verdade está esperando enquanto o replay toca. */
+  waiting(): 'minha' | 'andou' | null {
+    const s = this.session.state.value, m = s?.match;
+    if (!this.back || !m || s.phase !== 'playing') return null;
+    if (m.shotNo !== this.back.shotNo) return 'andou';
+    return m.pausedAt === null && m.players[m.game.pending?.who ?? m.game.turn] === this.session.id && m.players[1] !== 'mesa' ? 'minha' : null;
+  }
+
+  closeFilm() {
+    const b = this.back;
+    if (!this.film.value) return;
+    this.film.value = null;
+    this.anim = null;
+    this.back = null;
+    this.filmEnded.value = false;
+    this.stage.clearLoose();
+    this.preview = '';
+    this.down.value = [];
+    this.stage.tempo = 1;
+    if (!b) return;
+    this.cam.value = b.cam;
+    this.cups = b.cups;
+    const g = this.session.state.value?.match?.game;
+    if (!g) return;
+    this.ensureTable(g.mode);
+    this.setBalls(b.balls);
+    this.setDir(b.dx, b.dy);
+    this.guideDirty = true;
+  }
+
+  /** Câmera do replay: acompanha a branca até o contato e a bola da jogada até a caçapa. */
+  private direct(dt: number, cut = false) {
+    const a = this.anim;
+    if (!a?.film) return;
+    const { hit, hero } = a.film.cut, f = this.stage.film, s = this.sample;
+    const at = (id: number, t: number) => { const k = a.sim.ids.indexOf(id); return k < 0 ? null : sampleTrack(a.sim.tracks[k], Math.max(0, t), s); };
+    const c0 = a.sim.tracks[a.sim.ids.indexOf(0)][0];
+    const t = Math.max(0, a.t), before = !hit || t < hit.t - 0.02;
+    const who = before ? 0 : hero, live = this.stage.balls.get(who), q = at(who, t);
+    if (!q) return;
+    const px = live?.x ?? q.x, py = live?.y ?? q.y;
+    // Destino: o contato, depois a caçapa ou onde a bola para.
+    const pot = a.sim.events.find((e) => e.k === 'pocket' && e.a === who), end = pot?.k === 'pocket' ? this.stage.g.pockets[pot.p] : a.sim.final.find((b) => b.id === who);
+    const gx = before && hit ? hit.x : end?.x ?? px, gy = before && hit ? hit.y : end?.y ?? py;
+    const far = Math.hypot(gx - px, gy - py);
+    const x = px + (gx - px) * 0.38, y = py + (gy - py) * 0.38;
+    const ang = before ? Math.atan2(-a.shot.dy, -a.shot.dx) : far > 0.05 ? Math.atan2(py - gy, px - gx) : f.yaw;
+    // Um pouco de lado, para ver o trajeto em vez de só as costas da bola; o lado é o do meio da sala.
+    const side = Math.sign(c0.x * a.shot.dy - c0.y * a.shot.dx) || 1;
+    let d = ang + side * (before ? 0.42 : 0.55) - f.yaw;
+    d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
+    const k = cut ? 1 : 1 - Math.exp(-2.4 * dt), k2 = cut ? 1 : 1 - Math.exp(-6 * dt);
+    f.yaw += d * k;
+    f.x += (x - f.x) * k2; f.y += (y - f.y) * k2; f.z = 0.02;
+    f.dist += (Math.min(2.3, 0.62 + far * 0.95) - f.dist) * k;
+    f.pitch += ((before ? 0.36 : 0.42) - f.pitch) * k;
   }
 
   /* --------------------------------------------------------------- tacada */
@@ -343,6 +448,7 @@ export class Controller {
       while (this.anim.next < this.anim.events.length && this.anim.events[this.anim.next].t < late) this.event(this.anim, this.anim.events[this.anim.next++], true);
     }
     const pref = settings.value.shotCam;
+    if (this.film.value) return;
     if (this.cam.value === 'mira' && pref !== 'fica') {
       if (pref === 'topo') this.cam.value = 'topo';
       else {
@@ -381,12 +487,13 @@ export class Controller {
   /** Cada lado joga com um taco, e cada bot tem o seu. */
   private cueStyle(side: Side): CueStyle {
     const s = this.session.state.value;
-    return (s && member(s, this.view.value?.players[side] ?? null)?.bot) || (side ? 'petroleo' : 'vinho');
+    const m = s && member(s, this.view.value?.players[side] ?? null);
+    return m?.bot ?? m?.cue ?? (side ? 'petroleo' : 'vinho');
   }
 
   private play(dt: number) {
     const a = this.anim!;
-    const t = performance.now() / 1000 - a.start;
+    const t = a.film ? a.t + dt * pace(a.film.cut, a.t, this.filmSlow.value) : performance.now() / 1000 - a.start;
     const from = Math.max(0, a.t);
     a.t = t;
     while (a.next < a.events.length && a.events[a.next].t <= t) this.event(a, a.events[a.next++], false, from);
@@ -416,11 +523,17 @@ export class Controller {
     });
     sfx.roll(flow, flow ? this.ear(fx / flow, fy / flow) : undefined);
     // Taco: avança até a bola e some.
-    this.stage.setCueStyle(this.cueStyle(a.by));
-    const k = t < 0 ? 1 + t / STRIKE : 1;
+    this.stage.setCueStyle(a.film?.cue ?? this.cueStyle(a.by));
+    const k = t < 0 ? Math.max(0, 1 + t / STRIKE) : 1;
     const pull = t < 0 ? this.pull * (1 - k * k) : -Math.min(0.045, t * 0.5);
     const c = a.sim.tracks[a.sim.ids.indexOf(0)][0];
     this.stage.setCue({ x: c.x, y: c.y, dx: a.shot.dx, dy: a.shot.dy, el: Math.asin(a.shot.se), a: a.shot.a, b: a.shot.b, pull, visible: t < 0.22 });
+    if (a.film) {
+      this.stage.tempo = pace(a.film.cut, t, this.filmSlow.value);
+      this.direct(dt);
+      if (t > a.film.cut.end + 0.3 && [...a.falls.values()].every((f) => f.done)) { this.anim = null; this.filmEnded.value = true; }
+      return;
+    }
 
     const m = this.session.state.value?.match;
     // O anfitrião recusou (tempo esgotado no mesmo instante, por exemplo): desfaz já.
@@ -429,10 +542,19 @@ export class Controller {
       if (this.refused > 1) { this.refused = 0; this.anim = null; this.settle(); return; }
     } else this.refused = 0;
     if (t > a.sim.duration + 0.25 && [...a.falls.values()].every((f) => f.done)) {
-      if (m && m.shotNo >= a.no) { this.anim = null; this.finish(a.no, a.by); }
+      if (m && m.shotNo >= a.no) { this.record(a); this.anim = null; this.finish(a.no, a.by); }
       else if (!this.session.shotPending && a.local) { this.anim = null; this.settle(); }
       else if (!m) this.anim = null;
     }
+  }
+
+  /** Últimas jogadas da mesa, da mais nova para a mais antiga. */
+  readonly reel = signal<{ no: number; clip: Clip; trick: Trick | null; by: string; ok: boolean }[]>([]);
+  private record(a: Anim) {
+    const s = this.session.state.value, c = s?.config, v = this.view.value;
+    if (!s || !c || !v) return;
+    const clip = makeClip({ mode: this.mode!, cloth: c.cloth, hall: c.hall, cue: this.cueStyle(a.by), who: member(s, v.players[a.by])?.nick ?? '', balls: a.sim.ids.map((id, i) => ({ id, x: a.sim.tracks[i][0].x, y: a.sim.tracks[i][0].y })), shot: a.shot }, a.sim);
+    this.reel.value = [{ no: a.no, clip, trick: trickOf(a.sim, this.stage.g), by: v.players[a.by], ok: s.match?.shotNo === a.no && !s.match.game.last?.fouls.length }, ...this.reel.value].slice(0, 12);
   }
 
   private refused = 0;
@@ -481,9 +603,11 @@ export class Controller {
     const v = this.view.value;
     if (this.anim) this.play(dt);
     else sfx.roll(0);
-    if (this.anim) { /* a jogada já cuidou da cena */ } else if (v) this.idle(v, dt);
+    if (this.anim || this.film.value) { /* a jogada já cuidou da cena */ } else if (v) this.idle(v, dt);
     else {
-      this.stage.setCue({ x: 0, y: 0, dx: 1, dy: 0, el: 0, a: 0, b: 0, pull: 0, visible: false });
+      // Na preparação, o taco escolhido fica apontado para o triângulo.
+      this.stage.setCueStyle(profile.value.cue);
+      this.stage.setCue({ x: this.cue.x, y: this.cue.y, dx: 1, dy: 0, el: 0.1, a: 0, b: 0, pull: 0.03, visible: true });
       if (!this.drag) this.stage.orbit.yaw += dt * 0.045;
     }
     for (const [id, t] of this.spawn) {
@@ -680,7 +804,7 @@ export class Controller {
       if (!e.repeat && this.myTurn && (k === 'arrowleft' || k === 'arrowright')) this.rotate((k === 'arrowleft' ? 1 : -1) * (e.shiftKey ? 0.01 : 0.05) * DEG);
       if (k === ' ' && !e.repeat && this.myTurn) { this.spaceHeld = true; this.chargeT = 0; this.charging.value = true; }
       if (k === 'escape' && this.spaceHeld) { this.spaceHeld = false; this.charging.value = false; this.setPower(0); }
-      if (k === '1') this.setCam('mira');
+      if (k === '1') this.setCam(this.film.value ? 'filme' : 'mira');
       if (k === '2') this.setCam('topo');
       if (k === '3') this.setCam('livre');
     });

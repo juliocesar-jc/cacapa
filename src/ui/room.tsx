@@ -17,12 +17,14 @@ import { Controls, Decision, Ending, muted, Paused, Scoreboard, StalemateAsk, St
 import { InviteDialog } from './invite';
 import { Lobby } from './lobby';
 import { compact, full, leaveFull, Menu, turnScreen, type Item } from './menu';
+import { EmoteButton, Emotes } from './emotes';
+import { HistoryDialog, useHistory } from './history';
 import { Leave, useFlip } from './motion';
 import { RadioDock, RadioPanel, Speaker } from './radio';
 import { botTag, MODES, RULES } from './text';
 
 type Tab = 'mesa' | 'chat' | 'radio';
-type Modal = 'convite' | 'ajustes' | 'regras' | 'ajuda' | 'sair' | 'desistir' | 'impasse' | null;
+type Modal = 'convite' | 'ajustes' | 'regras' | 'ajuda' | 'sair' | 'desistir' | 'impasse' | 'historico' | null;
 
 export function Room({ s, c }: { s: Session; c: Controller }) {
   const tab = useSignal<Tab | null>(null);
@@ -31,7 +33,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
   const yt = useRef<HTMLDivElement>(null);
   const st = s.state.value;
   const status = s.status.value;
-  const playing = !!c.view.value;
+  const playing = !!c.view.value, film = !!c.film.value;
   useInset(c, tab.value !== null, playing, !playing);
 
   useEffect(() => { attachRadio(yt.current!, s); return () => detachRadio(); }, [s]);
@@ -72,6 +74,8 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
   const rivalBot = !!autoLevel(rival);
   const alone = st && s.online.value && s.relays.value === 0 && Object.values(s.links.value).every((l) => !l.direct);
 
+  useHistory(s, c);
+
   const online = st?.members.filter((m) => m.online && !m.bot).length ?? 0;
   const touch = matchMedia('(pointer: coarse)').matches;
   const items: Item[] = [
@@ -82,27 +86,30 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
       { id: 'radio', icon: 'radio', name: 'Rádio', on: tab.value === 'radio', act: () => open('radio') },
       { id: 'regras', icon: 'book', name: 'Regras', hint: 'Regras deste jogo', act: () => { modal.value = 'regras'; } },
     ] satisfies Item[] : []),
+    ...(playing && c.reel.value.length && !c.view.value?.animating ? [{ id: 'rever', icon: 'replay', name: 'Rever jogada', hint: 'Rever a última jogada em câmera lenta', act: () => { const r = c.reel.value[0]; if (r) c.showFilm(r.clip); } }] : []),
     { id: 'ajuda', icon: 'help', name: 'Como jogar', hint: 'Comandos e como jogar', key: '?', act: () => { modal.value = 'ajuda'; } },
     ...(playing ? [{ id: 'livre', icon: 'orbit', name: 'Câmera livre', only: 'small' as const, on: c.cam.value === 'livre', act: () => c.setCam(c.cam.value === 'livre' ? 'topo' : 'livre') }] : []),
     ...(touch ? [{ id: 'girar', icon: 'turn', name: 'Girar a tela', only: 'small' as const, act: () => void turnScreen() }] : []),
     ...(full.value ? [{ id: 'cheia', icon: 'shrink', name: 'Sair da tela cheia', only: 'small' as const, act: leaveFull }] : []),
+    { id: 'historico', icon: 'cup', name: 'Histórico', hint: 'Suas vitórias, conquistas e o placar com cada amigo', act: () => { modal.value = 'historico'; } },
     { id: 'ajustes', icon: 'gear', name: 'Ajustes', act: () => { modal.value = 'ajustes'; } },
     { id: 'sair', icon: 'exit', name: 'Sair da mesa', act: () => { if (inMatch) modal.value = 'sair'; else exit(); } },
   ];
   const busy = c.pulling.value || c.charging.value ? ' pulling' : c.aiming.value ? ' aiming' : c.view.value?.animating ? ' rolling' : '';
 
   return (
-    <div class={`room${tab.value ? ' with-drawer' : ''}${busy}`}>
+    <div class={`room${tab.value ? ' with-drawer' : ''}${busy}${film ? ' filming' : ''}`}>
       {st && playing && (
         <>
-          <Scoreboard s={s} c={c} /><Status s={s} c={c} /><Controls s={s} c={c} />
-          <Decision s={s} c={c} /><StalemateAsk s={s} c={c} /><Paused s={s} c={c} /><Ending s={s} c={c} />
+          <Scoreboard s={s} c={c} />{!film && <><Status s={s} c={c} /><Controls s={s} c={c} /></>}
+          <Decision s={s} c={c} /><StalemateAsk s={s} c={c} /><Paused s={s} c={c} />{!film && <Ending s={s} c={c} />}
         </>
       )}
       {st && !playing && <Lobby s={s} onRules={() => { modal.value = 'regras'; }} onInvite={() => { modal.value = 'convite'; }} />}
       {!st && <Waiting s={s} />}
       {alone && <p class="netbar" role="status">Sem conexão. Tentando voltar para a sala.</p>}
 
+      {st && playing && <><Emotes s={s} c={c} />{!film && <EmoteButton s={s} c={c} />}</>}
       <Menu items={items} />
 
       <RadioDock s={s} yt={yt} onOpen={() => open('radio')} open={tab.value === 'radio'} />
@@ -123,6 +130,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
       <Leave>
       {modal.value === 'convite' && st && <InviteDialog s={s} onClose={() => { modal.value = null; }} />}
       {modal.value === 'ajustes' && <SettingsDialog s={s} onClose={() => { modal.value = null; }} />}
+      {modal.value === 'historico' && <HistoryDialog onClose={() => { modal.value = null; }} />}
       {modal.value === 'regras' && st && (
         <Dialog wide title={`Regras: ${MODES[st.config.mode].name}`} onClose={() => { modal.value = null; }}>
           <ol class="rules">{RULES[st.config.mode].map((r) => <li key={r}>{r}</li>)}</ol>
@@ -257,7 +265,7 @@ function Bubbles({ s }: { s: Session }) {
 
 /* ---------------------------------------------------------------- ajustes */
 
-function SettingsDialog({ s, onClose }: { s: Session; onClose: () => void }) {
+export function SettingsDialog({ s, onClose }: { s: Session; onClose: () => void }) {
   const v = settings.value;
   const before = useRef(JSON.stringify(profile.value));
   const done = () => {
@@ -272,7 +280,6 @@ function SettingsDialog({ s, onClose }: { s: Session; onClose: () => void }) {
       <Speaker />
       <h3>Mesa</h3>
       <dl class="opts">
-        <dt>Cor do pano</dt><dd><Pick<Settings['cloth']> label="Pano" value={v.cloth} options={[['verde', 'Verde'], ['azul', 'Azul'], ['vinho', 'Vinho']]} onPick={(cloth) => saveSettings({ cloth })} /></dd>
         <dt>Câmera na tacada</dt><dd><Pick<Settings['shotCam']> label="Câmera" value={v.shotCam} options={[['segue', 'Acompanha', 'Afasta para ver a jogada'], ['topo', 'De cima', 'Vai para a vista de cima'], ['fica', 'Parada', 'Não muda ao tacar']]} onPick={(shotCam) => saveSettings({ shotCam })} /></dd>
         <dt>Qualidade</dt><dd><Pick<Settings['quality']> label="Qualidade" value={v.quality} options={[['auto', 'Auto'], ['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta']]} onPick={(quality) => saveSettings({ quality })} /></dd>
       </dl>

@@ -1,14 +1,17 @@
 import { signal } from '@preact/signals';
+import { CLOTH_LIST, CUE_LIST, HALL_LIST, type Cloth, type Hall, type PlayerCue } from '../render/look';
 import { createIdentity, loadIdentity, type Identity, type StoredKey } from '../net/keys';
 
-export interface Profile { nick: string; hue: number; avatar: string }
+export interface Profile { nick: string; hue: number; avatar: string; cue: PlayerCue }
 
 const read = <T,>(k: string, d: T): T => {
   try { const v = localStorage.getItem(k); return v ? { ...d, ...JSON.parse(v) } : d; } catch { return d; }
 };
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* cota ou modo privado */ } };
 
-export const profile = signal<Profile>(read('cacapa.perfil', { nick: '', hue: Math.floor(Math.random() * 360), avatar: '' }));
+export const profile = signal<Profile>(read('cacapa.perfil', { nick: '', hue: Math.floor(Math.random() * 360), avatar: '', cue: '' as PlayerCue }));
+// Cada um começa com um taco sorteado, para dois amigos não saírem iguais, e ele fica até a pessoa trocar.
+if (!CUE_LIST.includes(profile.value.cue)) saveProfile({ cue: CUE_LIST[Math.floor(Math.random() * CUE_LIST.length)] });
 export function saveProfile(p: Partial<Profile>) {
   profile.value = { ...profile.value, ...p };
   write('cacapa.perfil', profile.value);
@@ -23,15 +26,18 @@ export interface Settings {
   shotCam: 'segue' | 'topo' | 'fica';
   sensitivity: number;
   hints: boolean;
-  cloth: 'verde' | 'azul' | 'vinho';
+  /** Última mesa que montei: vale para a próxima que eu abrir. */
+  cloth: Cloth;
+  hall: Hall;
   /** Não abre canal direto: os outros não veem meu IP, mas a mesa fica mais lenta. */
   hideIp: boolean;
   /** Vibração nos momentos que pedem confirmação na mão. */
   haptics: boolean;
 }
 export const settings = signal<Settings>(read('cacapa.ajustes', {
-  sfx: 0.8, music: 0.55, speaker: true, radioOn: true, quality: 'auto', shotCam: 'segue', sensitivity: 1, hints: true, cloth: 'verde', hideIp: false, haptics: true,
+  sfx: 0.8, music: 0.55, speaker: true, radioOn: true, quality: 'auto', shotCam: 'segue', sensitivity: 1, hints: true, cloth: 'verde', hall: 'boteco', hideIp: false, haptics: true,
 }));
+if (!CLOTH_LIST.includes(settings.value.cloth) || !HALL_LIST.includes(settings.value.hall)) settings.value = { ...settings.value, cloth: 'verde', hall: 'boteco' };
 export function saveSettings(p: Partial<Settings>) {
   settings.value = { ...settings.value, ...p };
   write('cacapa.ajustes', settings.value);

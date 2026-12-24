@@ -62,7 +62,6 @@ export function ballTexture(mode: Mode, id: number): THREE.Texture {
   return tex(c);
 }
 
-export const CLOTHS = { verde: '#177a4c', azul: '#1b5f93', vinho: '#7a2233' } as const;
 
 export function clothTexture(g3: TableGeometry, w: number, h: number, color: string): THREE.Texture {
   const px = 2048, py = Math.round((px * h) / w);
@@ -146,7 +145,6 @@ export function caquinhoTexture(): { map: THREE.Texture; rough: THREE.Texture } 
   return { map: tex(c, [9, 9]), rough: tex(c2, [9, 9], false) };
 }
 
-/** Meia parede de azulejo decorado, tinta por cima. */
 /** Meia parede de azulejo liso com uma faixa decorada, e tinta mostarda para cima. */
 export function wallTexture(repeat: number): THREE.Texture {
   const [c, g] = canvas(512, 1024);
@@ -185,4 +183,89 @@ export function blobTexture(): THREE.Texture {
   g.fillStyle = gr;
   g.fillRect(0, 0, 128, 128);
   return tex(c);
+}
+
+/** Tábua corrida de madeira escura. */
+export function plankTexture(): THREE.Texture {
+  const [c, g] = canvas(1024, 1024);
+  const r = rand(55), rows = 8, h = 1024 / rows;
+  for (let y = 0; y < rows; y++) {
+    let x = -r() * 500;
+    while (x < 1024) {
+      const w = 380 + r() * 420, k = 0.8 + r() * 0.42;
+      g.fillStyle = `rgb(${104 * k},${62 * k},${34 * k})`;
+      g.fillRect(x, y * h, w, h);
+      for (let i = 0; i < 26; i++) {
+        const yy = y * h + r() * h, q = (r() - 0.5) * 8;
+        g.strokeStyle = r() < 0.7 ? `rgba(24,10,4,${r() * 0.28})` : `rgba(255,190,120,${r() * 0.12})`;
+        g.lineWidth = 0.6 + r() * 1.8;
+        g.beginPath(); g.moveTo(x, yy); g.quadraticCurveTo(x + w / 2, yy + q, x + w, yy); g.stroke();
+      }
+      g.fillStyle = 'rgba(12,5,2,.8)';
+      g.fillRect(x + w - 2, y * h, 2.5, h);
+      x += w;
+    }
+    g.fillStyle = 'rgba(12,5,2,.85)';
+    g.fillRect(0, y * h, 1024, 2.5);
+  }
+  return tex(c, [4, 3.4]);
+}
+
+/** Lambri de madeira com almofadas embaixo e tinta verde-garrafa em cima. */
+export function panelTexture(repeat: number): THREE.Texture {
+  const [c, g] = canvas(512, 1024);
+  const r = rand(12), top = 560;
+  g.fillStyle = '#1d3a2c';
+  g.fillRect(0, 0, 512, 1024);
+  for (let x = 0; x < 512; x += 64) { g.fillStyle = 'rgba(255,255,255,.025)'; g.fillRect(x, 0, 32, top); }
+  g.fillStyle = '#5a3018';
+  g.fillRect(0, top, 512, 1024 - top);
+  for (let i = 0; i < 260; i++) {
+    const x = r() * 512;
+    g.strokeStyle = r() < 0.7 ? `rgba(24,9,3,${r() * 0.26})` : `rgba(255,180,110,${r() * 0.12})`;
+    g.lineWidth = 0.6 + r() * 2;
+    g.beginPath(); g.moveTo(x, top); g.lineTo(x + (r() - 0.5) * 12, 1024); g.stroke();
+  }
+  g.fillStyle = '#7a4a26'; g.fillRect(0, top - 10, 512, 22);
+  g.fillStyle = '#b98a3c'; g.fillRect(0, top - 14, 512, 4);
+  g.fillStyle = '#3a1c0d'; g.fillRect(0, top + 12, 512, 5); g.fillRect(0, 980, 512, 6);
+  for (const x of [22, 278]) {
+    g.lineWidth = 6; g.strokeStyle = 'rgba(20,8,3,.75)'; g.strokeRect(x, top + 56, 212, 320);
+    g.lineWidth = 3; g.strokeStyle = 'rgba(255,190,120,.24)'; g.strokeRect(x + 7, top + 63, 198, 306);
+    g.lineWidth = 3; g.strokeStyle = 'rgba(20,8,3,.5)'; g.strokeRect(x + 28, top + 84, 156, 264);
+  }
+  return tex(c, [repeat, 1]);
+}
+
+/** Cimento queimado, com manchas largas e finas trincas. */
+export function concreteTexture(): THREE.Texture {
+  const [c, g] = canvas(512, 512);
+  const r = rand(91);
+  g.fillStyle = '#6c6e76';
+  g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 240; i++) {
+    const x = r() * 512, y = r() * 512, R = 20 + r() * 90, a = 0.03 + r() * 0.05, k = r() < 0.5 ? '18,18,26' : '190,192,206';
+    for (const ox of [-512, 0, 512]) for (const oy of [-512, 0, 512]) {
+      const q = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, R);
+      q.addColorStop(0, `rgba(${k},${a})`); q.addColorStop(1, `rgba(${k},0)`);
+      g.fillStyle = q; g.fillRect(x + ox - R, y + oy - R, R * 2, R * 2);
+    }
+  }
+  g.strokeStyle = 'rgba(16,16,22,.55)'; g.lineWidth = 2; g.strokeRect(0, 0, 512, 512);
+  return tex(c, [5, 4]);
+}
+
+/** Tijolo pintado de grafite. */
+export function nightWallTexture(repeat: number): THREE.Texture {
+  const [c, g] = canvas(512, 1024);
+  const r = rand(33), h = 32;
+  g.fillStyle = '#15151d';
+  g.fillRect(0, 0, 512, 1024);
+  for (let y = 0; y < 32; y++) for (let x = -1; x < 5; x++) {
+    const k = 0.85 + r() * 0.3, X = x * 128 + (y % 2 ? 64 : 0);
+    g.fillStyle = `rgb(${44 * k},${43 * k},${58 * k})`;
+    g.fillRect(X + 2, y * h + 2, 124, h - 4);
+    g.fillStyle = 'rgba(255,255,255,.05)'; g.fillRect(X + 2, y * h + 2, 124, 2);
+  }
+  return tex(c, [repeat, 1]);
 }

@@ -7,6 +7,11 @@ import { identity, profile, settings } from '../room/profile';
 import type { BotLevel } from '../room/state';
 import { cleanCode, makeCode, Session } from '../room/session';
 import { Home } from './home';
+import { DrillScreen } from './drill';
+import { FilmLayer, FilmScreen, readClip } from './film';
+import { DrillSession } from '../drill/session';
+import type { Clip } from '../game/clip';
+import { today } from './drill';
 import { Room } from './room';
 import { toast, toasts } from './bits';
 import { TipLayer } from './controls';
@@ -14,6 +19,10 @@ import { TipLayer } from './controls';
 export const session = signal<Session | null>(null);
 export const ctrl = signal<Controller | null>(null);
 export const invited = signal<string>(readCode());
+/** Desafio aberto. */
+export const drill = signal<DrillSession | null>(null);
+/** Lance aberto por link. */
+export const clip = signal<Clip | null>(null);
 
 const params = new URLSearchParams(location.search);
 const net = params.get('net');
@@ -26,6 +35,27 @@ export const inviteUrl = (code: string) => `${location.origin}${location.pathnam
 
 /** Sessão vazia para a tela inicial: só a mesa girando ao fundo. */
 const idle = { state: signal(null), id: '', aim: null, now: () => Date.now(), shotPending: false, sendAim() {}, shoot: () => null, onError() {} } as unknown as Session;
+
+export function openDrills() {
+  const d = new DrillSession(today());
+  d.onError = (t) => toast(t, 'foul');
+  drill.value = d;
+  ctrl.value?.setSession(d.asSession());
+}
+export function closeDrills() {
+  drill.value = null;
+  ctrl.value?.setSession(idle);
+}
+/** Lance no endereço: abre por cima de tudo, sem tirar ninguém da mesa. */
+function takeClip() {
+  const r = readClip();
+  if (!r) return false;
+  if (r === 'ruim') toast('Este link de lance está incompleto. Peça para mandarem de novo.', 'foul', 7000);
+  else if (session.value || drill.value) { if (!ctrl.value?.showFilm(r)) toast('Espere as bolas pararem para ver o lance.'); } else clip.value = r;
+  history.replaceState(null, '', session.value?.online.value ? `#/m/${session.value.code}` : r === 'ruim' || session.value || drill.value ? '#/' : location.hash);
+  return r !== 'ruim';
+}
+function closeClip() { clip.value = null; history.replaceState(null, '', '#/'); }
 
 let entering = false;
 export async function enter(code: string, o: { creator: boolean; online: boolean; bot?: BotLevel }) {
@@ -77,9 +107,9 @@ export function App() {
       failed.value = true;
       return;
     }
-    if (params.has('net') || import.meta.env.DEV) Object.assign(window, { cacapa: { session, ctrl, radio: { status: radioStatus, pos: radioPosition, level: radioLevel } } });
-    // Recarregou no meio do jogo: volta direto para a mesa.
-    try {
+    if (params.has('net') || import.meta.env.DEV) Object.assign(window, { cacapa: { session, ctrl, drill, radio: { status: radioStatus, pos: radioPosition, level: radioLevel } } });
+    // Recarregou no meio do jogo: volta direto para a mesa. Um lance por link vem antes.
+    if (!takeClip()) try {
       const v = JSON.parse(sessionStorage.getItem('cacapa.dentro') ?? 'null') as { code: string; online: boolean } | null;
       if (v && profile.value.nick && (!invited.value || invited.value === v.code)) void enter(v.code, { creator: false, online: v.online });
     } catch { /* sem sessão anterior */ }
@@ -87,6 +117,7 @@ export function App() {
     addEventListener('pointerdown', gesture);
     addEventListener('keydown', gesture);
     const hash = () => {
+      if (readClip()) { takeClip(); return; }
       const c = readCode();
       if (session.value) { if (c && c !== session.value.code) { exit(); invited.value = c; } } else invited.value = c;
     };
@@ -101,7 +132,10 @@ export function App() {
       <canvas ref={canvas} class="scene" aria-label="Mesa de sinuca" />
       {failed.value ? (
         <main class="home"><h1>Caçapa</h1><p class="lead">Este navegador não abriu o WebGL, necessário para a mesa 3D. Ative a aceleração de hardware ou tente outro navegador.</p></main>
-      ) : s && ctrl.value ? <Room key={s.code} s={s} c={ctrl.value} /> : <Home />}
+      ) : s && ctrl.value ? <Room key={s.code} s={s} c={ctrl.value} />
+        : drill.value && ctrl.value ? <DrillScreen c={ctrl.value} start={drill.value} onExit={closeDrills} />
+          : clip.value && ctrl.value ? <FilmScreen c={ctrl.value} clip={clip.value} onClose={closeClip} /> : <Home />}
+      {ctrl.value && (s || drill.value) && <FilmLayer c={ctrl.value} />}
       <TipLayer />
       <div class="toasts" role="status" aria-live="polite">
         {toasts.value.map((t) => <p key={t.id} class={`${t.tone}${t.out ? ' leaving' : ''}`}><span>{t.text}</span></p>)}

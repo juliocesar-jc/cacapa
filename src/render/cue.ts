@@ -5,6 +5,8 @@
  */
 import * as THREE from 'three';
 import { CUE_LENGTH, cueRadius } from '../rules/cue';
+import { STYLES, type CueLook as Style, type CueStyle } from './look';
+export type { CueStyle };
 
 export interface CueView { x: number; y: number; dx: number; dy: number; el: number; a: number; b: number; pull: number; visible: boolean }
 
@@ -29,19 +31,6 @@ export function cuePose(c: Omit<CueView, 'visible'>, R: number) {
 }
 
 type RGB = readonly [number, number, number];
-interface Style { dark: RGB; veneers: readonly string[]; point: RGB; wrap: string; fleck: string; metal: string }
-/** Um taco por jogador: dá para saber de quem é a tacada só de olhar. */
-const STYLES = {
-  vinho: { dark: [74, 22, 18], veneers: ['#e9d7ae', '#1d1512', '#c8973f'], point: [214, 170, 112], wrap: '#17201c', fleck: '#d9d2bd', metal: '#d2a552' },
-  petroleo: { dark: [14, 46, 56], veneers: ['#efe4c8', '#0c1c22', '#d2693a'], point: [222, 186, 132], wrap: '#101517', fleck: '#8fb7bd', metal: '#c9ccca' },
-  iniciante: { dark: [150, 98, 52], veneers: ['#7a4a22'], point: [196, 146, 88], wrap: '#5a3b24', fleck: '#a98a63', metal: '#a08a66' },
-  boteco: { dark: [58, 30, 17], veneers: ['#e3c25a', '#2c6b45'], point: [186, 120, 62], wrap: '#2a1a12', fleck: '#c9b07c', metal: '#b98a3c' },
-  clube: { dark: [22, 58, 40], veneers: ['#f1e7cf', '#d0a94f'], point: [226, 192, 140], wrap: '#13211a', fleck: '#e4dcc4', metal: '#d8b25c' },
-  profissional: { dark: [20, 21, 24], veneers: ['#d9dde0', '#c22f2a'], point: [52, 55, 62], wrap: '#0c0d0f', fleck: '#6f767d', metal: '#dfe3e6' },
-  baianinho: { dark: [24, 18, 14], veneers: ['#f3c63c', '#1f8a52', '#f3ead2'], point: [232, 174, 58], wrap: '#1b1510', fleck: '#f0c753', metal: '#f2c24a' },
-} satisfies Record<string, Style>;
-export type CueStyle = keyof typeof STYLES;
-
 const rand = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 const rgb = (c: RGB, k = 1) => `rgb(${c.map((v) => Math.max(0, Math.min(255, Math.round(v * k)))).join(' ')})`;
 

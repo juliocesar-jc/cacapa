@@ -1,8 +1,12 @@
 import { useSignal } from '@preact/signals';
 import { profile, saveProfile, shrinkPhoto } from '../room/profile';
 import { cleanCode } from '../room/session';
-import { enter, invited, makeCode } from './app';
+import { enter, invited, makeCode, openDrills } from './app';
 import { Avatar, Icon, toast } from './bits';
+import { HistoryDialog } from './history';
+import { CuePick } from './look';
+import { Leave } from './motion';
+import { history as past } from '../room/history';
 import { tip } from './controls';
 
 export function ProfileForm({ onChange }: { onChange?: () => void }) {
@@ -30,7 +34,7 @@ export function ProfileForm({ onChange }: { onChange?: () => void }) {
 
 export function Home() {
   const code = useSignal('');
-  const need = useSignal(false);
+  const need = useSignal(false), hist = useSignal(false);
   const go = (fn: () => void) => () => {
     if (!profile.value.nick.trim()) {
       need.value = true;
@@ -46,6 +50,7 @@ export function Home() {
       <p class="lead">{inv ? <>Guardaram seu lugar na mesa <b>{inv}</b>.</> : 'Sinuca de verdade, com os amigos, direto no navegador.'}</p>
       <ProfileForm />
       {need.value && !profile.value.nick.trim() && <p class="error" role="alert">Escreva um nick para entrar.</p>}
+      {inv && <CuePick />}
       {inv ? (
         <div class="actions">
           <button class="primary big" onClick={go(() => void enter(inv, { creator: false, online: true }))}>Entrar na mesa</button>
@@ -56,13 +61,16 @@ export function Home() {
           <div class="actions">
             <button class="primary big" onClick={go(() => void enter(makeCode(), { creator: true, online: true }))}>Jogar com amigos</button>
             <button class="big" onClick={go(() => void enter(makeCode(), { creator: true, online: false, bot: 'boteco' }))}>Jogar contra o bot</button>
+            <button class="big" onClick={openDrills}>Desafios</button>
           </div>
           <form class="join" onSubmit={(e) => { e.preventDefault(); const c = cleanCode((code.value.split('/m/')[1] ?? code.value)); if (c.length < 4) return toast('Cole o link ou o código da mesa.', 'foul'); go(() => void enter(c, { creator: false, online: true }))(); }}>
             <label for="code">Recebeu um código?</label>
             <div class="row"><input id="code" value={code.value} placeholder="Código ou link da mesa" onInput={(e) => { code.value = e.currentTarget.value; }} /><button type="submit">Entrar</button></div>
           </form>
+          <button class="link past" onClick={() => { hist.value = true; }}><Icon n="cup" size={18} />{past.value.games ? `Histórico: ${past.value.won} ${past.value.won === 1 ? 'vitória' : 'vitórias'}` : 'Histórico e conquistas'}</button>
         </>
       )}
+      <Leave>{hist.value && <HistoryDialog onClose={() => { hist.value = false; }} />}</Leave>
     </main>
   );
 }

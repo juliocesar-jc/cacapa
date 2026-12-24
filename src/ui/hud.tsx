@@ -258,6 +258,7 @@ export function Ending({ s, c }: { s: Session; c: Controller }) {
         </table>
       )}
       {next ? <p class="next">{next === me ? 'Você entra' : `${nickOf(s, next)} entra`} contra {r.winner === me ? 'você' : nickOf(s, r.winner ?? undefined)} em {left} s.</p> : null}
+      {c.reel.value.length > 0 && <button class="link again" onClick={() => c.showFilm(c.reel.value[0].clip)}><Icon n="replay" size={16} />Rever a última jogada</button>}
       <div class="choices">
         {seated && !next && <button class="primary" disabled={asked} onClick={() => s.dispatch({ t: 'rematch' })}><strong>{asked ? 'Esperando o adversário' : 'Revanche'}</strong><small>Mesmas regras</small></button>}
         {seated && !next && <button onClick={() => s.dispatch({ t: 'stand' })}><strong>Mudar regras</strong><small>Levanta e volta à preparação</small></button>}
@@ -278,11 +279,13 @@ export function useInset(c: Controller, drawer: boolean, playing: boolean, lobby
       c.stage.inset = lobby && !small ? { top: 0, bottom: 0, left: 470, right: drawer ? 350 : 0 }
         : tight ? { top: playing ? (wide ? 56 : 74) + safe('t') : 0, bottom: playing ? (wide ? 62 : 84) + safe('b') : 0, left: 8 + safe('l'), right: 8 + safe('r') }
           : { top: playing ? 118 : 0, bottom: playing ? 84 : 0, left: 0, right: drawer ? 350 : 0 };
+      // Replay: a barra ocupa a parte de baixo (ou o canto, deitado).
+      if (c.film.value) c.stage.inset = wide ? { top: 0, bottom: 0, left: 0, right: 310 } : { top: small ? 64 : 60, bottom: small ? 170 : 110, left: 0, right: 0 };
       // Com o painel de efeito aberto, a branca vai para o espaço que sobra.
       if (c.spinning.value && c.cam.value === 'mira') { if (wide) c.stage.inset.left = 430; else if (tight) c.stage.inset.bottom = 262 + safe('b'); }
     };
     f();
     addEventListener('resize', f);
     return () => removeEventListener('resize', f);
-  }, [c, drawer, playing, lobby, compact.value, c.spinning.value, c.cam.value]);
+  }, [c, drawer, playing, lobby, compact.value, c.spinning.value, c.cam.value, !!c.film.value]);
 }

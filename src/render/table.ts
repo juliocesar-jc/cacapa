@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { TableGeometry } from '../physics/table';
 import { BACK, FRAME } from '../rules/cue';
-import { CLOTHS, clothTexture, woodTexture } from './textures';
+import { CLOTHS, type Cloth } from './look';
+import { clothTexture, woodTexture } from './textures';
 
 /** Fura materiais nas caçapas (desenha a mesa como peças simples e recorta no shader). */
 function punch(m: THREE.Material, g: TableGeometry, grow = 0) {
@@ -26,7 +27,7 @@ function punch(m: THREE.Material, g: TableGeometry, grow = 0) {
 
 const P = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
 
-export function buildTable(g: TableGeometry, cloth: keyof typeof CLOTHS): THREE.Group {
+export function buildTable(g: TableGeometry, cloth: Cloth): THREE.Group {
   const group = new THREE.Group();
   const { L, W, noseH, R } = g.spec;
   const hx = L / 2, hy = W / 2, top = noseH + 0.006;

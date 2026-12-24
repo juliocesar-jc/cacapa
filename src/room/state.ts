@@ -4,6 +4,7 @@
  */
 import { applyOption, applyShot, applyTimeout, checkShot, endGame, newGame, other, type CallMode, type GameState, type Mode, type Option, type ShotInput, type Side } from '../rules';
 import type { BallPos } from '../physics/sim';
+import { CLOTH_LIST, CUE_LIST, HALL_LIST, type Cloth, type Hall, type PlayerCue } from '../render/look';
 
 export type BotLevel = 'iniciante' | 'boteco' | 'clube' | 'profissional' | 'baianinho';
 /** Quanto as linhas de mira mostram: tudo, só até o contato, ou nada. */
@@ -18,6 +19,8 @@ export interface Member {
   /** Quando caiu (relógio da sala). */
   lostAt: number | null;
   bot?: BotLevel;
+  /** Taco escolhido. */
+  cue?: PlayerCue;
   /** Bot jogando no lugar de alguém que caiu. */
   auto?: BotLevel | null;
   /** Partidas vencidas e disputadas nesta mesa. */
@@ -35,6 +38,9 @@ export interface Config {
   radio: 'todos' | 'anfitriao';
   /** O bot participa da conversa. */
   botTalk: boolean;
+  /** Aparência da mesa e do lugar, igual para todos. */
+  cloth: Cloth;
+  hall: Hall;
 }
 
 export interface LastShot { no: number; by: Side; before: BallPos[]; input: ShotInput; at: number; dur: number }
@@ -97,7 +103,7 @@ export interface RoomState {
 }
 
 export type Intent =
-  | { t: 'join'; nick: string; hue: number }
+  | { t: 'join'; nick: string; hue: number; cue?: PlayerCue }
   | { t: 'leave' }
   | { t: 'sit'; seat: Side }
   | { t: 'stand' }
@@ -130,7 +136,7 @@ export type RadioOp =
   | { o: 'ended'; id: string }
   | { o: 'error'; id: string; code: number };
 
-export const DEFAULT_CONFIG: Config = { mode: 'bola8', call: 'final', raceTo: 1, clock: 60, guide: 'parcial', breakRule: 'alternate', radio: 'todos', botTalk: true };
+export const DEFAULT_CONFIG: Config = { mode: 'bola8', call: 'final', raceTo: 1, clock: 60, guide: 'parcial', breakRule: 'alternate', radio: 'todos', botTalk: true, cloth: 'verde', hall: 'boteco' };
 export const CLAIM_AFTER = 45_000;
 export const AUTO_WO = 180_000;
 export const FRAME_PAUSE = 8_000;
@@ -295,15 +301,17 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
     case 'join': {
       const nick = clean(i.nick, 18) || 'Sem nome';
       const hue = Number.isFinite(i.hue) ? Math.abs(Math.round(i.hue)) % 360 : 0;
+      const cue = i.cue && CUE_LIST.includes(i.cue) ? { cue: i.cue } : {};
       if (me) {
         me.nick = nick;
         me.hue = hue;
+        Object.assign(me, cue);
         if (!me.online) { me.online = true; me.lostAt = null; me.auto = null; say(s, `${nick} voltou`, now); }
         return null;
       }
       if (s.banned.includes(from)) return 'o anfitrião removeu você desta mesa';
       if (s.members.filter((q) => !q.bot).length >= 16) return 'sala cheia';
-      s.members.push({ id: from, nick, hue, joined: now, online: true, lostAt: null });
+      s.members.push({ id: from, nick, hue, joined: now, online: true, lostAt: null, ...cue });
       if (s.phase === 'lobby') {
         const free = s.seats[0] === null ? 0 : s.seats[1] === null ? 1 : -1;
         if (free >= 0) s.seats[free as Side] = from;
@@ -386,6 +394,8 @@ export function reduce(s: RoomState, from: string, i: Intent, now: number, rand:
         if (p.call && ['livre', 'final', 'todas'].includes(p.call)) c.call = p.call;
         if (p.raceTo && [1, 2, 3, 5, 7].includes(p.raceTo)) c.raceTo = p.raceTo;
         if (p.clock !== undefined && [0, 30, 45, 60, 90].includes(p.clock)) c.clock = p.clock;
+        if (p.cloth && CLOTH_LIST.includes(p.cloth)) c.cloth = p.cloth;
+        if (p.hall && HALL_LIST.includes(p.hall)) c.hall = p.hall;
         if (p.breakRule === 'winner' || p.breakRule === 'alternate') c.breakRule = p.breakRule;
       }
       s.config = c;

@@ -1,4 +1,5 @@
 import { finalBall, legalTargets, lowest, needsPocket, onFinal, other, remaining, type EndReason, type Foul, type GameState, type Group, type InHand, type Mode, type Option, type Side } from '../rules';
+import type { TrickKind } from '../ai/magic';
 import type { BotLevel, Guide } from '../room/state';
 
 export const MODES: Record<Mode, { name: string; line: string }> = {
@@ -195,4 +196,8 @@ export const RULES: Record<Mode, string[]> = {
     'A saída é na bola 1. Se cair ou der falta, repete sem pena. Se deixar sinuca, o adversário pode mandar repetir.',
     'A partida acaba antes se a diferença passar de 46 na bola 5, de 27 na 6 ou de 7 na 7. Empate decide só com a bola 7.',
   ],
+};
+
+export const TRICK_NAMES: Record<TrickKind, string> = {
+  tabela: 'De tabela', duasTabelas: 'Duas tabelas', brancaTabela: 'Branca na tabela', combinada: 'Combinada', carambola: 'Carambola', salto: 'Salto', curva: 'Curva', dupla: 'Duas de uma vez', recuo: 'Recuo',
 };

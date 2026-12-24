@@ -5,6 +5,7 @@
 import type { BallPos, Shot } from '../physics/sim';
 import type { Decision, Foul, GameState, Option, Potted, ShotInput, ShotReport, Side } from '../rules';
 import type { Aim } from './session';
+import { CLOTH_LIST, CUE_LIST, HALL_LIST } from '../render/look';
 import { DEFAULT_CONFIG, type BotLevel, type Chat, type Config, type Intent, type LastShot, type Match, type Member, type Radio, type RadioOp, type Result, type RoomState, type Stats, type Track } from './state';
 
 class Bad extends Error {}
@@ -113,6 +114,7 @@ const person = (v: unknown): Member => {
   const m: Member = { id: id(o.id), nick: str(o.nick, 18), hue: num(o.hue, 0, 360), joined: num(o.joined), online: bool(o.online), lostAt: opt(o.lostAt, num) };
   if (o.bot !== undefined && o.bot !== null) m.bot = one(o.bot, LEVELS);
   if (o.auto !== undefined) m.auto = opt(o.auto, (l) => one(l, LEVELS));
+  if (o.cue !== undefined) { const cue = or(o.cue, null, (c) => one(c, CUE_LIST)); if (cue) m.cue = cue; }
   if (o.won !== undefined) m.won = num(o.won, 0, 1e6);
   if (o.played !== undefined) m.played = num(o.played, 0, 1e6);
   return m;
@@ -124,6 +126,7 @@ function config(v: unknown): Config {
     mode: one(o.mode, MODES), call: one(o.call, CALLS), raceTo: one(o.raceTo, [1, 2, 3, 5, 7]), clock: one(o.clock, [0, 30, 45, 60, 90]),
     guide: or(o.guide, d.guide, (g) => one(g, GUIDES)), breakRule: one(o.breakRule, ['winner', 'alternate'] as const),
     radio: one(o.radio, ['todos', 'anfitriao'] as const), botTalk: or(o.botTalk, d.botTalk, bool),
+    cloth: or(o.cloth, d.cloth, (c) => one(c, CLOTH_LIST)), hall: or(o.hall, d.hall, (h) => one(h, HALL_LIST)),
   };
 }
 
@@ -178,7 +181,10 @@ function radioOp(v: unknown): RadioOp {
 export const cleanIntent = (v: unknown): Intent | null => attempt((): Intent => {
   const o = obj(v);
   switch (o.t) {
-    case 'join': return { t: 'join', nick: str(o.nick, 60), hue: num(o.hue, -360, 720) };
+    case 'join': {
+      const cue = or(o.cue, null, (c) => one(c, CUE_LIST));
+      return { t: 'join', nick: str(o.nick, 60), hue: num(o.hue, -360, 720), ...(cue ? { cue } : {}) };
+    }
     case 'leave': case 'stand': case 'start': case 'concede': case 'extend': case 'rematch': case 'claim': return { t: o.t };
     case 'sit': return { t: 'sit', seat: side(o.seat) };
     case 'queue': case 'stalemate': return { t: o.t, on: bool(o.on) };
@@ -193,6 +199,8 @@ export const cleanIntent = (v: unknown): Intent | null => attempt((): Intent => 
       if (p.breakRule !== undefined) out.breakRule = one(p.breakRule, ['winner', 'alternate'] as const);
       if (p.radio !== undefined) out.radio = one(p.radio, ['todos', 'anfitriao'] as const);
       if (p.botTalk !== undefined) out.botTalk = bool(p.botTalk);
+      if (p.cloth !== undefined) out.cloth = one(p.cloth, CLOTH_LIST);
+      if (p.hall !== undefined) out.hall = one(p.hall, HALL_LIST);
       return { t: 'config', patch: out };
     }
     case 'shot': return { t: 'shot', match: id(o.match), no: int(o.no, 0, 1e6), input: input(o.input) };

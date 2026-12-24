@@ -10,7 +10,8 @@ import { BotDriver } from '../ai/driver';
 import { BotTalk } from '../ai/talk';
 import { cleanAim, cleanIntent, cleanState } from './guard';
 import { Bucket, type Identity } from '../net/keys';
-import { isPhoto, profile } from './profile';
+import { botEmote, cleanEmote, EMOTE_GAP, EMOTE_MS, type Emote } from './emotes';
+import { isPhoto, profile, settings } from './profile';
 import { member, newer, newRoom, presence, reduce, sideOf, successors, tick, type Intent, type RoomState } from './state';
 
 export type Status = 'connecting' | 'empty' | 'ready' | 'kicked' | 'closed';
@@ -36,6 +37,8 @@ export class Session {
   readonly relays = signal(0);
   readonly links = signal<Record<string, { direct: boolean; rtt: number }>>({});
   readonly photos = signal<Record<string, string>>({});
+  /** Reações na tela agora. */
+  readonly emotes = signal<Emote[]>([]);
   readonly code: string;
   readonly id: string;
   /** Última mira recebida do adversário ou do bot. */
@@ -155,6 +158,7 @@ export class Session {
 
   private becomeHost(from: RoomState | null) {
     const s = from ? structuredClone(from) : newRoom(this.code, this.id, this.now());
+    if (!from) { s.config.cloth = settings.value.cloth; s.config.hall = settings.value.hall; }
     if (from) {
       s.epoch++; s.rev++; s.host = this.id;
       // Relógio que andou para trás (ajuste do sistema, cópia salva): nada pode ficar no futuro.
@@ -164,7 +168,7 @@ export class Session {
     this.hostLost = 0;
     const online = this.onlineUsers();
     presence(s, online, this.now());
-    if (!member(s, this.id)) reduce(s, this.id, { t: 'join', nick: profile.value.nick, hue: profile.value.hue }, this.now(), Math.random);
+    if (!member(s, this.id)) reduce(s, this.id, { t: 'join', nick: profile.value.nick, hue: profile.value.hue, cue: profile.value.cue }, this.now(), Math.random);
     this.set(s);
     this.publish();
     for (const [iid, p] of [...this.outbox]) { this.outbox.delete(iid); this.dispatch(p.i); }
@@ -190,7 +194,7 @@ export class Session {
 
   private join() {
     for (const p of this.outbox.values()) if (p.i.t === 'join') return;
-    this.dispatch({ t: 'join', nick: profile.value.nick, hue: profile.value.hue });
+    this.dispatch({ t: 'join', nick: profile.value.nick, hue: profile.value.hue, cue: profile.value.cue });
   }
 
   /* ----------------------------------------------------------- intenções */
@@ -228,9 +232,9 @@ export class Session {
   }
 
   updateProfile() {
-    const { nick, hue, avatar } = profile.value;
+    const { nick, hue, avatar, cue } = profile.value;
     this.photos.value = { ...this.photos.value, [this.id]: avatar };
-    if (this.state.value) this.dispatch({ t: 'join', nick, hue });
+    if (this.state.value) this.dispatch({ t: 'join', nick, hue, cue });
     this.mesh?.send({ k: 'prof', avatar });
   }
 
@@ -247,6 +251,31 @@ export class Session {
       used ||= !direct;
     }
     if (relay && used) this.lastRelayAim = t;
+  }
+
+  /* ------------------------------------------------------------- reações */
+
+  react(n: number) {
+    if (cleanEmote(n) === null || !this.showEmote(this.id, n)) return;
+    this.mesh?.send({ k: 'emo', n });
+    // Mesa com bot: ele também reage, do jeito dele.
+    const s = this.state.value, b = this.isHost && s?.config.botTalk ? s.seats.map((q) => member(s, q)).find((m) => m?.bot) : null;
+    const back = b ? botEmote(n, Math.random) : null;
+    if (b && back !== null) setTimeout(() => { if (member(this.state.value!, b.id) && this.showEmote(b.id, back)) this.mesh?.send({ k: 'emo', n: back, as: b.id }); }, 900 + Math.random() * 1100);
+  }
+
+  private emoteAt = new Map<string, number>();
+  private emoteNo = 0;
+  /** Uma de cada vez por pessoa: insistir não enche a tela de ninguém. */
+  private showEmote(by: string, n: number): boolean {
+    const t = Date.now();
+    if (t - (this.emoteAt.get(by) ?? 0) < EMOTE_GAP) return false;
+    if (this.emoteAt.size > 100) this.emoteAt.clear();
+    this.emoteAt.set(by, t);
+    const e = { id: ++this.emoteNo, by, n, at: this.now() };
+    this.emotes.value = [...this.emotes.value.slice(-8), e];
+    setTimeout(() => { this.emotes.value = this.emotes.value.filter((q) => q !== e); }, EMOTE_MS);
+    return true;
   }
 
   /* ---------------------------------------------------------------- rede */
@@ -367,6 +396,14 @@ export class Session {
         if (!g || !a) return;
         const turn = g.players[g.game.pending?.who ?? g.game.turn];
         if (p.user === turn || p.user === s!.host) this.aim = { aim: a, at: Date.now() };
+        return;
+      }
+      case 'emo': {
+        const n = cleanEmote(m.n);
+        if (n === null || !s) return;
+        // Só o anfitrião fala pelos bots, e só pelos que existem.
+        const by = m.as === undefined ? p.user : p.user === s.host && typeof m.as === 'string' && member(s, m.as)?.bot ? m.as : null;
+        if (by && member(s, by)) this.showEmote(by, n);
         return;
       }
       case 'ping':
