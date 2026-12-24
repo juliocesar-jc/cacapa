@@ -163,7 +163,7 @@ function hint(g: GameState): string | null {
   const cue = g.balls.find((b) => b.id === 0);
   if (!cue || g.phase !== 'play') return null;
   const best = directShots(g, cue, legalTargets(g))[0];
-  return best ? `Olha a ${ball(g, best.target)} na caçapa ${geo(g.mode).pockets[best.pocket].name}.${best.ease < 0.05 ? ' É difícil, mas dá.' : ''}` : null;
+  return best ? `Olha a ${ball(g, best.target)} na caçapa do ${geo(g.mode).pockets[best.pocket].name}.${best.ease < 0.05 ? ' É difícil, mas dá.' : ''}` : null;
 }
 
 function goal(g: GameState, side: Side): string {
