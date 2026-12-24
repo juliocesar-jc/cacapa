@@ -56,6 +56,10 @@ A bola só sai da mesa quando sobe mais que a tabela: força alta com taco incli
 
 Não há gravações. `src/audio/synth.ts` monta cada batida a partir do que a física calculou: a força do choque muda volume e brilho, e cada material (bola, tabela, couro, madeira, ardósia) tem as próprias ressonâncias.
 
+Os avisos e as musiquinhas ficam em `src/audio/music.ts`: frases curtas em ré maior, tocadas por violão de náilon, vibrafone e surdo também sintetizados. `src/room/ending.ts` decide qual música cada pessoa ouve no fim (vitória, título, derrota), e ela só toca com as bolas paradas.
+
+As fotos das linhas de mira na preparação vêm do próprio jogo: `e2e/miras.mjs` fotografa a mesma tacada nos três modos. Rode de novo se mudar o desenho da mira.
+
 ## Replay e desafios
 
 O replay guarda as posições e a tacada, não um vídeo. O link (`#/r/…`, até uns 700 caracteres) leva isso codificado, e quem abre refaz a conta. O link carrega também uma soma de conferência: se a física mudar numa versão futura, a tela avisa que o lance pode sair diferente.
