@@ -92,7 +92,7 @@ function AddMusic({ s, locked }: { s: Session; locked: boolean }) {
       <form class="add" onSubmit={(e) => { e.preventDefault(); if (f) void add(false); else if (t && !isUrl(t)) search(); else if (t) toast('Esse link não é de um vídeo do YouTube.', 'foul'); }}>
         <div class="with-icon">
           <Icon n="search" size={17} />
-          <input ref={input} value={text.value} placeholder="Link ou nome da música" aria-label="Link do YouTube ou nome da música" onInput={(e) => void look(e.currentTarget.value)} />
+          <input ref={input} value={text.value} placeholder="Link ou música" aria-label="Link do YouTube ou nome da música" onInput={(e) => void look(e.currentTarget.value)} />
           {t && <button type="button" class="icon" aria-label="Limpar" onClick={() => { text.value = ''; found.value = null; input.current?.focus(); }}><Icon n="x" size={15} /></button>}
         </div>
         {!t && 'clipboard' in navigator && <button type="button" onClick={() => void paste()} {...tip('Usa o link que você copiou')}><Icon n="paste" size={17} />Colar</button>}

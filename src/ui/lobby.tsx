@@ -64,7 +64,7 @@ function Option({ k, open, children }: { k: keyof typeof OPTIONS; open: { value:
     <div class="opt">
       <div class="opt-name">
         <span {...tip(o.tip)}>{o.name}</span>
-        <button type="button" class="icon ask" aria-label={`Explicar: ${o.name}`} aria-expanded={on} onClick={() => { open.value = on ? '' : k; }} {...tip('Explicar melhor')}><Icon n="help" size={17} /></button>
+        <button type="button" class="icon ask" aria-label={`Explicar: ${o.name}`} aria-expanded={on} onClick={() => { open.value = on ? '' : k; }} {...(on ? {} : tip('Explicar melhor'))}><Icon n="help" size={17} /></button>
       </div>
       {children}
       {on && <p class="more">{o.more}</p>}
