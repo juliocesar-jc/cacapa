@@ -11,9 +11,9 @@ interface Group { name: string; why: string; mouse: Item[]; teclado: Item[]; toq
 const GROUPS: Group[] = [
   {
     name: '1. Mire', why: 'O taco aponta para onde a branca vai. As linhas mostram mais ou menos, conforme a regra da sala.',
-    mouse: [{ do: 'Arraste na mesa', get: 'gira a mira' }, { do: 'Clique numa bola', get: 'aponta direto para ela' }, { do: <>Arraste a régua ou <Key>Shift</Key> + arraste</>, get: 'ajuste bem fino' }],
-    teclado: [{ do: <><Key>←</Key> <Key>→</Key></>, get: 'giram a mira' }, { do: <><Key>Shift</Key> + <Key>←</Key> <Key>→</Key></>, get: 'ajuste bem fino' }],
-    toque: [{ do: 'Arraste na mesa', get: 'gira a mira' }, { do: 'Toque numa bola', get: 'aponta direto para ela' }, { do: 'Arraste a régua de baixo', get: 'ajuste bem fino' }],
+    mouse: [{ do: 'Arraste na mesa', get: 'gira a mira; quanto mais devagar, mais fino' }, { do: 'Clique numa bola', get: 'aponta direto para ela' }, { do: <>Arraste a roda de baixo, <Key>Shift</Key> + arraste ou <Key>Shift</Key> + roda do mouse</>, get: 'ajuste bem fino' }],
+    teclado: [{ do: <><Key>←</Key> <Key>→</Key></>, get: 'um toque dá um passo mínimo; segurar acelera' }, { do: <><Key>Shift</Key> + <Key>←</Key> <Key>→</Key></>, get: 'ajuste bem fino' }],
+    toque: [{ do: 'Arraste em qualquer lugar', get: 'gira a mira; quanto mais devagar, mais fino' }, { do: 'Toque numa bola', get: 'aponta direto para ela' }, { do: 'Arraste a roda de baixo', get: 'ajuste bem fino' }],
   },
   {
     name: '2. Dê a força', why: 'Quanto mais o taco recua, mais forte. Soltar é tacar.',
@@ -31,7 +31,7 @@ const GROUPS: Group[] = [
     name: '4. Olhe a mesa', why: 'A vista de cima é a melhor para escolher a jogada; a de mira, para executar.',
     mouse: [{ do: 'Roda do mouse', get: 'aproxima e afasta' }, { do: 'Botão direito e arraste', get: 'inclina a câmera' }],
     teclado: [{ do: <Key>1</Key>, get: 'mira' }, { do: <Key>2</Key>, get: 'de cima' }, { do: <Key>3</Key>, get: 'livre' }, { do: <Key>?</Key>, get: 'abre esta ajuda' }],
-    toque: [{ do: 'Dois dedos', get: 'aproximam e afastam' }, { do: 'Botões de câmera', get: 'mira, de cima ou livre' }],
+    toque: [{ do: 'Dois dedos', get: 'aproximam, afastam e arrastam a vista de cima; atrás do taco, também inclinam' }, { do: 'Botão De cima ou Mira', get: 'troca de câmera' }, { do: 'Menu', get: 'câmera livre e girar a tela' }],
   },
   {
     name: 'Situações', why: 'Aparecem só quando valem.',

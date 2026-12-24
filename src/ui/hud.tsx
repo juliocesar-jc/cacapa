@@ -168,7 +168,7 @@ export function Controls({ s, c }: { s: Session; c: Controller }) {
           <FineAim c={c} />
           <SpinControl c={c} />
           <PowerBar s={s} c={c} />
-          {settings.value.hints && side !== null && !c.learned.value && (!compact.value || c.cam.value === 'mira') && (m?.stats[side].shots ?? 0) < 3 && <p class="help">{touch ? 'Arraste em qualquer lugar para mirar.' : 'Arraste para mirar. Puxe o taco para baixo e solte.'}</p>}
+          {settings.value.hints && side !== null && !c.learned.value && c.cam.value === 'mira' && (m?.stats[side].shots ?? 0) < 3 && <p class="help">{touch ? 'Arraste em qualquer lugar para mirar.' : 'Arraste para mirar. Puxe o taco para baixo e solte.'}</p>}
         </>
       )}
     </>
