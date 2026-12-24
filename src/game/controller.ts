@@ -576,8 +576,8 @@ export class Controller {
     if (same) {
       this.settle();
       const l = m.game.last;
-      if (l?.fouls.length) { sfx.ui('foul'); if (by === this.mySide) buzz('foul'); }
-      if (m.game.phase === 'over') { sfx.ui('win'); if (m.game.winner === this.mySide) buzz('win'); }
+      // Fim de partida tem música própria (ui/ending.ts).
+      if (l?.fouls.length) { if (m.game.phase !== 'over') sfx.ui('foul'); if (by === this.mySide) buzz('foul'); }
     }
   }
 

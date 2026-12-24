@@ -75,7 +75,7 @@ export function DrillScreen({ c, start, onExit }: { c: Controller; start: DrillS
   };
   useEffect(() => { if (c.filmEnded.value && show.current) { const id = setTimeout(next, 700); return () => clearTimeout(id); } }, [c.filmEnded.value]);
   useEffect(() => { if (!film) show.current = null; }, [film]);
-  useEffect(() => { if (won && !moving) { sfx.ui('star'); cheer(award(drillBadges(won.stars))); } }, [!!won && !moving]);
+  useEffect(() => { if (won && !moving) { sfx.ui('star'); cheer(award(drillBadges(won.stars)), 1500); } }, [!!won && !moving]);
 
   const load = (n: Table) => { show.current = null; if (c.film.value) c.closeFilm(); s.load(n); };
   const pick = (n: Table) => { load(n); listing.value = false; };

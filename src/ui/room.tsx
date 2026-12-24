@@ -19,6 +19,7 @@ import { Lobby } from './lobby';
 import { compact, full, leaveFull, Menu, turnScreen, type Item } from './menu';
 import { Bracket } from './cup';
 import { EmoteButton, Emotes } from './emotes';
+import { useEnding } from './ending';
 import { HistoryDialog, useHistory } from './history';
 import { Leave, useFlip } from './motion';
 import { MicButton, VoicePanel } from './voice';
@@ -77,6 +78,7 @@ export function Room({ s, c }: { s: Session; c: Controller }) {
   const alone = st && s.online.value && s.relays.value === 0 && Object.values(s.links.value).every((l) => !l.direct);
 
   useHistory(s, c);
+  useEnding(s, c);
 
   const online = st?.members.filter((m) => m.online && !m.bot).length ?? 0;
   const touch = matchMedia('(pointer: coarse)').matches;

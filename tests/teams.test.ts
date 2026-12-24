@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { champion, nextGame } from '../src/room/cup';
+import { endingFor } from '../src/room/ending';
 import { cleanEmote, EMOTES } from '../src/room/emotes';
 import { cleanIntent, cleanState } from '../src/room/guard';
 import { AUTO_WO, member, newRoom, presence, reduce, sideOf, tick, wonBy, type Intent, type RoomState } from '../src/room/state';
@@ -173,5 +174,27 @@ describe('mensagens novas', () => {
     delete c.cup; delete c.mates; delete (c.config as Record<string, unknown>).format;
     const s = cleanState(c, 'SALA')!;
     expect([s.cup, s.mates, s.config.format]).toEqual([null, [null, null], 'solo']);
+  });
+});
+
+describe('música do fim', () => {
+  const over = (raceTo: number) => { const s = table(3, 'solo'); go(s, 'a', { t: 'config', patch: { raceTo } }, 0); go(s, 'a', { t: 'start' }, 10); go(s, 'b', { t: 'concede' }, 20); return s; };
+  it('quem ganha, quem perde e quem assiste ouvem a sua', () => {
+    const s = over(1);
+    expect(endingFor(s, 'a')).toEqual({ cue: 'win', won: true });
+    expect(endingFor(s, 'b')).toEqual({ cue: 'lose', won: false });
+    expect(endingFor(s, 'c')).toEqual({ cue: 'win', won: false });
+  });
+  it('confronto de várias partidas fecha com a música de título', () => {
+    const s = over(3);
+    expect(endingFor(s, 'a')?.cue).toBe('title');
+    expect(endingFor(s, 'b')?.cue).toBe('lose');
+  });
+  it('em andamento ou sem vencedor, nada toca', () => {
+    const s = table(2, 'solo');
+    go(s, 'a', { t: 'start' }, 10);
+    expect(endingFor(s, 'a')).toBeNull();
+    const e = over(1); e.result!.winner = null;
+    expect(endingFor(e, 'a')).toBeNull();
   });
 });

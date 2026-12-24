@@ -8,14 +8,15 @@ import type { Session } from '../room/session';
 import { Avatar, Dialog, Icon, toast } from './bits';
 import { botTag, MODES } from './text';
 
-export function cheer(list: Badge[]) {
-  list.forEach((b, i) => setTimeout(() => { toast(`Conquista: ${b.name}`, 'good', 5200); sfx.ui('star'); }, 700 + i * 1300));
+/** `wait`: deixa a música do fim da partida terminar antes. */
+export function cheer(list: Badge[], wait = 700) {
+  list.forEach((b, i) => setTimeout(() => { toast(`Conquista: ${b.name}`, 'good', 5200); sfx.ui('star'); }, wait + i * 1700));
 }
 
 /** Acompanha a mesa e guarda o que é meu. */
 export function useHistory(s: Session, c: Controller) {
   const st = s.state.value, still = !c.view.value?.animating, shot = c.reel.value[0];
-  useEffect(() => { if (st?.phase === 'result' && still) cheer(recordMatch(st, s.id)); }, [st?.phase, st?.match?.id, still]);
+  useEffect(() => { if (st?.phase === 'result' && still) cheer(recordMatch(st, s.id), 3000); }, [st?.phase, st?.match?.id, still]);
   useEffect(() => { if (shot?.ok && shot.by === s.id) cheer(award(trickBadges(shot.trick?.kind))); }, [shot]);
 }
 

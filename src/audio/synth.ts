@@ -145,8 +145,3 @@ export function hall(sr: number, side: 0 | 1): Float32Array<ArrayBuffer> {
   }
   return o;
 }
-
-/** Nota de aviso: lâmina de madeira batida, no lugar de um bipe. */
-export function bar(sr: number, hz: number, decay: number): Float32Array<ArrayBuffer> {
-  return render(sr, { contact: 9e-4, air: 0.03, length: decay * 5, modes: [[hz, decay, 1], [hz * 3.93, decay * 0.3, 0.3], [hz * 9.1, decay * 0.1, 0.12]] }, () => 0.5);
-}

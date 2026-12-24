@@ -1,5 +1,6 @@
 /** Toca os sons da mesa: escolhe a batida certa, põe no lugar certo do salão e cuida do excesso. */
-import { bar, hall, rolling, strike, type Kind } from './synth';
+import { CUES, melody, type Cue } from './music';
+import { hall, rolling, strike, type Kind } from './synth';
 
 /** De onde vem o som: lado (−1 a 1) e distância até quem ouve, em metros. */
 export interface Ear { pan: number; dist: number }
@@ -55,6 +56,7 @@ function warm() {
   warmed = true;
   const c = ctx, jobs: (() => void)[] = [];
   for (const k of ['bola', 'taco', 'tabela', 'copo', 'fundo', 'pouso'] as Kind[]) for (const v of LEVELS) for (let n = 0; n < VARIANTS; n++) jobs.push(() => { hitBuffer(c, k, v, n); });
+  for (const q of CUES) jobs.unshift(() => { load(c, `aviso/${q}`, () => melody(q, c.sampleRate)); });
   const step = () => { const t = performance.now(); while (jobs.length && performance.now() - t < 5) jobs.pop()!(); if (jobs.length) setTimeout(step, 30); };
   setTimeout(step, 200);
 }
@@ -120,20 +122,24 @@ export const sfx = {
     roll.src.playbackRate.setTargetAtTime(0.75 + 0.7 * k, t, 0.1);
     roll.pan.pan.setTargetAtTime(Math.max(-0.7, Math.min(0.7, ear.pan)), t, 0.1);
   },
-  ui(kind: 'turn' | 'foul' | 'win' | 'tick' | 'msg' | 'pop' | 'star') {
+  /** Avisos e musiquinhas. Uma frase nova cala a anterior, para não embolarem. */
+  ui(cue: Cue) {
     const c = ctx;
     if (!c || !master || !room || c.state !== 'running') return;
-    const [notes, gap, decay, gain] = {
-      turn: [[587, 880], 0.1, 0.16, 0.3], foul: [[233, 196], 0.14, 0.2, 0.34], win: [[523, 659, 784, 1047], 0.1, 0.26, 0.34],
-      tick: [[1175], 0, 0.03, 0.22], msg: [[988], 0, 0.09, 0.2], pop: [[740], 0, 0.05, 0.2], star: [[784, 1175], 0.07, 0.2, 0.32],
-    }[kind] as [number[], number, number, number];
-    notes.forEach((hz, i) => {
-      const s = c.createBufferSource(), g = c.createGain(), w = c.createGain();
-      s.buffer = load(c, `nota/${hz}/${decay}`, () => bar(c.sampleRate, hz, decay));
-      g.gain.value = gain; w.gain.value = 0.12;
-      s.connect(g).connect(master!); g.connect(w).connect(room!);
-      s.onended = () => { g.disconnect(); w.disconnect(); };
-      s.start(c.currentTime + i * gap);
-    });
+    const s = c.createBufferSource(), g = c.createGain(), w = c.createGain(), t = c.currentTime;
+    s.buffer = load(c, `aviso/${cue}`, () => melody(cue, c.sampleRate));
+    g.gain.value = LOUD[cue]; w.gain.value = 0.2;
+    s.connect(g).connect(master); g.connect(w).connect(room);
+    if (PHRASES.has(cue)) {
+      phrase?.gain.setTargetAtTime(0, t, 0.05);
+      phrase = g;
+    }
+    s.onended = () => { g.disconnect(); w.disconnect(); if (phrase === g) phrase = null; };
+    s.start(t);
   },
 };
+
+/** Volume de cada aviso; o que se repete muito fica mais baixo. */
+const LOUD: Record<Cue, number> = { turn: 0.2, foul: 0.36, frame: 0.42, win: 0.5, title: 0.52, lose: 0.38, tick: 0.2, msg: 0.17, pop: 0.18, star: 0.26 };
+const PHRASES = new Set<Cue>(['turn', 'frame', 'win', 'title', 'lose']);
+let phrase: GainNode | null = null;
